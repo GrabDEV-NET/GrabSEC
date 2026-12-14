@@ -1,0 +1,277 @@
+# GrabSEC
+
+**GrabSEC** ist ein plattformübergreifender, **rein lesender** Host-Sicherheitsscanner für Linux, Windows und BSD. Er kombiniert **statische Analyse** (Hashes, YARA-Regeln, Konfigurations- und Integritätsprüfung) mit **dynamischer Laufzeitanalyse** (Prozesse, Speicher, Sockets, Cross-View-Vergleiche zur Rootkit-Erkennung) und liefert pro Fund Schweregrad, Analysetyp und eine Begründung, als Konsolenausgabe oder als JSON.
+
+> **Status: funktionaler Prototyp (MVP, v0.1.0).** Die Kernfunktionen laufen und sind getestet. Was noch fehlt, steht unter [Grenzen](#ehrlich-über-grenzen) und in der [ROADMAP](ROADMAP.md).
+>
+> GrabSEC **ergänzt** professionelle Antiviren-, EDR- und Forensik-Lösungen. Es **ersetzt sie nicht**.
+
+---
+
+## Warum Rust?
+
+Rust kompiliert zu einem einzigen, statisch gelinkten Binary ohne Laufzeitumgebung. Das Tool lässt sich also auf ein verdächtiges System kopieren, ohne dort etwas zu installieren. Ein statisches musl-Binary ignoriert außerdem `LD_PRELOAD`-Hooks von Userland-Rootkits. Speichersicherheit ohne Garbage Collector ist bei einem Werkzeug wichtig, das fremde, potenziell bösartige Dateien und Kernel-Datenstrukturen parst. Traits und `cfg`-Attribute trennen die OS-spezifischen Teile zur Compile-Zeit sauber voneinander.
+
+## Funktionsumfang
+
+| Bereich | Modul | Analyse | Linux | Windows | BSD |
+|---|---|---|:-:|:-:|:-:|
+| Hash-Abgleich (MD5/SHA-1/SHA-256) mit Bedrohungslisten | `hash-scan` | statisch | ✅ | ✅ | ✅ |
+| YARA-Regeln (eingebaute Pure-Rust-Engine, Teilmenge) | `yara-scan` | statisch | ✅ | ✅ | ✅ |
+| Persistenz: cron, systemd, rc, Shell-Init, `ld.so.preload`, udev, XDG, SSH-Keys / Run-Keys, Dienste, geplante Aufgaben, IFEO, Winlogon / rc.conf, rc.d, periodic | `persistence` | statisch | ✅ | ✅ | ✅ |
+| Integrität gegen eigene Baseline (Inhalt, Rechte, Besitzer, SUID) | `integrity-baseline` | statisch | ✅ | ✅ | ✅ |
+| Integrität gegen Paket-Prüfsummen (dpkg) | `linux-pkg-integrity` | statisch | ✅ | – | – |
+| Prozesse: gelöschte/fileless Binaries, Ausführung aus Temp, Masquerading, verdächtige Kommandozeilen, Signaturprüfung laufender Binaries | `processes` | dynamisch | ✅ | ✅ | ✅¹ |
+| Netzwerk: Listener, verdächtige Ports, IOC-IPs, Raw/Packet-Sockets (BPFDoor-Muster) | `network` | dynamisch | ✅ | ✅ | ✅¹ |
+| Rootkits: versteckte PIDs (Listing vs. Direktzugriff), `ps` vs. `/proc`, versteckte Kernel-Module, versteckte Ports (netlink vs. `/proc/net`), Artefakte, versteckte Dateien, Kernel-Taint | `linux-rootkit` | dynamisch | ✅ | – | – |
+| Rootkits: versteckte Prozesse (Toolhelp-Snapshot vs. PID-Brute-Force / DKOM) | `windows-rootkit` | dynamisch | – | ✅ | – |
+| Rootkits: versteckte Prozesse (`kern.proc` Liste vs. PID-Abfrage vs. `ps`) | `bsd-rootkit` | dynamisch | – | – | ✅² |
+| Speicherforensik: memfd/gelöschte/Temp-Mappings, RWX-Regionen, mit `--deep` YARA im Prozessspeicher | `linux-memory` | dynamisch | ✅ | – | – |
+| Speicherforensik: private RWX-Regionen (Injection-Indikator) | `windows-memory` | dynamisch | – | ✅ | – |
+| SSH-Server-Härtung | `ssh-config` | statisch | ✅ | – | ✅ |
+| SUID/SGID (GTFOBins), File Capabilities | `suid` | statisch | ✅ | – | ✅ |
+| Konten: weitere UID-0-Konten, leere Passwörter, Rechte von shadow, NOPASSWD-sudo | `accounts` | statisch | ✅ | – | ✅ |
+| Kernel-sysctl, Firewall, weltbeschreibbare Pfade | `linux-hardening` | statisch | ✅ | – | – |
+| Firewall-Profile, UAC, WDigest, LSA-PPL, SMBv1, RDP/NLA, AutoLogon, Defender-Policies und -Ausnahmen, LLMNR | `windows-hardening` | statisch | – | ✅ | – |
+| securelevel, Paketfilter, rc.conf-Dienste | `bsd-hardening` | statisch | – | – | ✅ |
+
+¹ Auf BSD liest GrabSEC Prozesse per `sysctl` (FreeBSD), Sockets per `sockstat`. ² Nur FreeBSD.
+Den vollständigen Katalog aller Regel-IDs enthält [docs/FINDINGS.md](docs/FINDINGS.md).
+
+Jeder Fund enthält:
+
+- `rule_id`, eine stabile Kennung wie `LNX-RK-006`
+- `severity`: `info` · `low` · `medium` · `high` · `critical`
+- `analysis`: **`static`** oder **`dynamic`**
+- `category`, `title`, `location`
+- `reason`: **warum** der Fund auffällig ist, einschließlich bekannter harmloser Ursachen
+- `evidence` (Hashes, PIDs, Kommandozeilen …) und eine `recommendation`
+
+## Projektstruktur
+
+```
+GrabSEC/
+├── Cargo.toml                  # Workspace (5 Crates), Release-Profil (LTO, strip)
+├── .cargo/config.toml          # statisches Linken pro Ziel (+crt-static)
+├── crates/
+│   ├── grabsec-core/           # Kern: Fundmodell, CheckModule-Trait, Platform-Trait,
+│   │   └── src/                #   Engine (Fehler-/Panic-Isolation), Report, Konsole/JSON,
+│   │                           #   symlinksicherer Verzeichnis-Walker
+│   ├── grabsec-signatures/     # Hashing, Hash-DB, YARA-Subset-Engine (Pure Rust)
+│   ├── grabsec-platform/       # Plattformschicht – genau eine Impl. pro Ziel via cfg:
+│   │   └── src/
+│   │       ├── linux/          #   procfs, netlink sock_diag, Kernel-Module, Persistenz
+│   │       ├── windows/        #   ToolHelp, IP Helper, Registry, Tasks, VirtualQueryEx
+│   │       ├── bsd/            #   sysctl kern.proc, sockstat, rc.conf
+│   │       ├── unix/           #   gemeinsame Unix-Helfer & Persistenz-Kollektoren
+│   │       ├── fallback.rs     #   andere OS (z. B. macOS): nur dateibasiert
+│   │       └── parsers*.rs     #   reine Parser, auf jedem CI-Host getestet
+│   ├── grabsec-checks/         # Prüfmodule
+│   │   └── src/
+│   │       ├── common/         #   portabel (nutzen nur den Platform-Trait)
+│   │       ├── unix/ linux/ windows/ bsd/   # OS-spezifisch, per cfg eingebunden
+│   │       ├── patterns.rs     #   Kommandozeilen-Heuristiken
+│   │       ├── resources.rs    #   Signaturen/IOCs laden (eingebettet + Benutzer)
+│   │       └── registry.rs     #   die einzige Stelle, die alle Module kennt
+│   └── grabsec-cli/            # Binary `grabsec` + End-to-End-Tests
+├── rules/                      # eingebettete Standardregeln (zur Compile-Zeit)
+│   ├── yara/grabsec-default.yar
+│   ├── hashes/builtin-test.txt # nur EICAR – echte Listen bringst du mit!
+│   └── ioc/                    # verdächtige Ports, Linux-Rootkit-Artefakte
+└── docs/                       # Architektur, Regelkatalog
+```
+
+Die Architektur beschreibt [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Installation und Build
+
+Voraussetzung ist Rust ≥ 1.85 (Edition 2024), installiert über [rustup](https://rustup.rs). GrabSEC hat **keine C-Abhängigkeiten**; ein C-Compiler wird nur als Linker benötigt.
+
+### Linux: vollständig statisches Binary (musl)
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build --release --target x86_64-unknown-linux-musl
+./target/x86_64-unknown-linux-musl/release/grabsec --version
+ldd ./target/x86_64-unknown-linux-musl/release/grabsec   # -> "statically linked"
+```
+
+Für ARM-Server: `aarch64-unknown-linux-musl`, z. B. mit [`cross`](https://github.com/cross-rs/cross): `cross build --release --target aarch64-unknown-linux-musl`.
+
+### Windows: statische CRT
+
+In einer „Developer PowerShell“ mit installierten MSVC Build Tools:
+
+```powershell
+cargo build --release --target x86_64-pc-windows-msvc
+.\target\x86_64-pc-windows-msvc\release\grabsec.exe --version
+```
+
+`.cargo/config.toml` setzt `+crt-static`. Das Binary braucht damit keine `vcruntime*.dll`, sondern nur die Windows-Systembibliotheken (kernel32, advapi32, iphlpapi), die jedes Windows mitbringt. Cross-Build von Linux aus: `rustup target add x86_64-pc-windows-gnu`, mingw-w64 installieren und `cargo build --release --target x86_64-pc-windows-gnu`.
+
+### FreeBSD (und andere BSDs)
+
+Nativ auf dem Zielsystem bauen:
+
+```sh
+pkg install rust          # oder rustup
+cargo build --release     # .cargo/config.toml setzt +crt-static für x86_64-unknown-freebsd
+```
+
+OpenBSD, NetBSD und DragonFly kompilieren mit der BSD-Plattformschicht, haben aber eingeschränkte Prozess- und Socket-Sicht (`ps`, `sockstat`); siehe Roadmap.
+
+### Tests und Lint
+
+```sh
+cargo test --workspace                     # Unit- und End-to-End-Tests
+cargo clippy --workspace --all-targets     # muss warnungsfrei sein
+cargo check --target x86_64-pc-windows-gnu # Windows-Code typprüfen (ohne Linker)
+cargo check --target x86_64-unknown-freebsd
+```
+
+## Nutzung
+
+```sh
+grabsec modules                 # verfügbare Module auf diesem System
+sudo grabsec scan               # Standard-Scan, Konsolenausgabe
+```
+
+Typische Aufrufe:
+
+```sh
+# Maschinenlesbar, inklusive Info-Funden (Inventar aller Autostarts/Listener)
+sudo grabsec scan --format json --min-severity info --output report.json
+
+# Eigene Signaturen und IOC-Listen ergänzen
+sudo grabsec scan --rules ./my-rules/ --hashes ./malwarebazaar_sha256.txt --ioc-ips ./c2-ips.txt
+
+# Nur ausgewählte Module, zusätzliche Pfade
+sudo grabsec scan -m yara-scan,hash-scan -p /var/www -p /opt
+
+# Teure Prüfungen: kompletter PID-Bereich, YARA über Prozessspeicher
+sudo grabsec scan --deep
+
+# Integrität: Baseline auf sauberem System erzeugen und extern aufbewahren …
+sudo grabsec baseline create --out /mnt/usb/host1-baseline.json
+# … später vergleichen
+sudo grabsec scan -m integrity-baseline --baseline /mnt/usb/host1-baseline.json
+
+# Werkzeuge
+grabsec hash /tmp/suspicious.bin
+grabsec rules ./my-rules/      # Regeln validieren (zeigt nicht unterstützte Features)
+```
+
+Wichtige Optionen von `grabsec scan`:
+
+| Option | Bedeutung |
+|---|---|
+| `-m, --modules a,b` / `-x, --exclude a,b` | Module auswählen oder ausschließen |
+| `-p, --path P` | Pfade für Signatur-Scans (Standard: plattformspezifische Hotspots wie Temp-Verzeichnisse, Autostart-Ordner, `/usr/local/bin` …) |
+| `--rules`, `--hashes`, `--ioc-ips` | eigene YARA-Regeln, Hash-Listen und IP-IOCs (Datei oder Verzeichnis, mehrfach angebbar) |
+| `--no-builtin` | eingebettete Standardregeln und -hashes nicht laden |
+| `--deep` | teure Prüfungen einschalten |
+| `--max-file-size 32M`, `--max-depth 8` | Grenzen für Dateiscans |
+| `-f, --format text\|json`, `-o, --output FILE` | Ausgabeformat und Zieldatei |
+| `--min-severity low` | Funde darunter ausblenden (gezählt als `suppressed`) |
+| `--fail-on high` | Exit-Code 1, wenn ein Fund mindestens diesen Schweregrad hat |
+
+**Exit-Codes:** `0` keine Funde ≥ `--fail-on` · `1` Funde ≥ `--fail-on` · `2` Bedien- oder Laufzeitfehler · `3` ein Modul ist fehlgeschlagen. Damit eignet sich GrabSEC für Cron, CI und Ansible.
+
+### Beispielausgabe (gekürzt, illustrativer Fund)
+
+```
+GrabSEC 0.1.0 — host web01 (linux x86_64, Debian GNU/Linux 13 (trixie), Linux 6.12.0)
+Started 2026-12-14T17:05:12Z · 2741 ms · running as root (elevated)
+
+Modules
+  completed hash-scan              static      0 findings      97 inspected      3 ms
+  completed linux-rootkit          dynamic     1 findings   68074 inspected    120 ms
+  …
+Findings (3)
+
+CRITICAL [dynamic] rootkit     LNX-RK-006  Listening port 31337 hidden from /proc/net
+    where : tcp 0.0.0.0:31337
+    why   : The kernel reports this listening socket via netlink (sock_diag), but it is missing from
+            /proc/net/{tcp,udp}{,6} (checked twice). Rootkits hide backdoor ports by hooking …
+    inode : 4711023
+    next  : Capture traffic on that port from another host; treat the system as compromised.
+```
+
+### JSON-Schema (v1)
+
+```json
+{
+  "tool": "grabsec", "version": "0.1.0", "schema_version": 1,
+  "started_at": "2026-12-14T17:05:12Z", "duration_ms": 2741,
+  "host": { "hostname": "web01", "os_family": "linux", "os": "linux", "arch": "x86_64", "kernel": "…" },
+  "privileges": { "level": "elevated", "user": "root", "detail": null },
+  "modules": [ { "id": "linux-rootkit", "category": "rootkit", "analysis": "dynamic",
+                 "status": { "state": "partial", "detail": "…" },
+                 "duration_ms": 120, "findings": 1, "inspected": 68074 } ],
+  "findings": [ { "rule_id": "LNX-RK-006", "module": "linux-rootkit", "severity": "critical",
+                  "analysis": "dynamic", "category": "rootkit", "title": "…", "reason": "…",
+                  "location": "tcp 0.0.0.0:31337", "evidence": { "inode": "4711023" },
+                  "recommendation": "…" } ],
+  "summary": { "total": 1, "by_severity": { "critical": 1, "high": 0, "medium": 0, "low": 0, "info": 0 },
+               "by_analysis": { "dynamic": 1 }, "highest": "critical", "suppressed": 12 }
+}
+```
+
+`status.state` ist einer von `completed`, `partial` (lief, aber mit eingeschränkter Sicht; `detail` nennt den Grund), `skipped` oder `failed`.
+
+### Rechte
+
+GrabSEC erkennt beim Start, ob es als root bzw. als erhöhter Administrator läuft, und richtet sich danach:
+
+- **Ohne Rechte** liefert es Teilergebnisse. Betroffene Module werden als `partial` markiert und nennen, was fehlte, etwa „memory maps of 24 processes not readable“. Zusätzlich erscheint der Info-Fund `GS-SCAN-001`. Module mit `PrivilegeNeed::Required` werden übersprungen.
+- **Mit Rechten** sieht es alle Prozesse, ihren Speicher, die Socket-Zuordnung, `/etc/shadow`, `sudoers` und geschützte Registry-Schlüssel.
+
+### Signaturen und Datenformate
+
+- **Hash-Listen:** eine Zeile pro Hash (MD5, SHA-1 oder SHA-256, der Typ wird an der Länge erkannt), optional `;Name`. CSV-Exporte, z. B. von MalwareBazaar, funktionieren direkt.
+- **YARA:** GrabSEC enthält eine eigene Pure-Rust-Engine für eine dokumentierte Teilmenge: Text-, Hex- und Regex-Strings, die Modifier `nocase`/`wide`/`ascii`/`fullword`, Wildcards, Jumps und Alternativen in Hex-Strings, Bedingungen mit `and`/`or`/`not`, `N of`, `#`, `@`, `at`, `in`, `filesize`, `uint8/16/32(be)` und Verweise auf andere Regeln. **YARA-Module** (`import "pe"` …) werden nicht unterstützt. Solche Dateien überspringt GrabSEC mit einer Warnung; `grabsec rules <dir>` zeigt, welche Dateien betroffen sind.
+- **IOC-IPs:** eine IP pro Zeile, optional `;Beschreibung`.
+
+## Ehrlich über Grenzen
+
+**Was GrabSEC zuverlässig erkennt:**
+
+- Dateien, deren Hash in den geladenen Listen steht (exakte Treffer).
+- Inhalte, auf die die geladenen YARA-Regeln passen.
+- Konfigurationsschwächen, die sich direkt aus Dateien, sysctl oder der Registry lesen lassen.
+- Abweichungen gegenüber einer **extern aufbewahrten** Baseline.
+- Rootkits, die nur **eine** Sicht manipulieren: Ein LKM, das `getdents` hookt, aber nicht die PID-Auflösung, oder das `/proc/net/tcp` filtert, aber nicht netlink. Auch Userland-Rootkits per `LD_PRELOAD`, die dem statischen Binary nichts anhaben können.
+
+**Was GrabSEC nicht oder nur eingeschränkt erkennt:**
+
+- **Kernel-Rootkits, die alle Sichten konsistent fälschen.** Wer Syscall-Tabelle, PID-Lookup, sysfs und netlink gleichzeitig manipuliert, ist aus dem Userspace grundsätzlich nicht sicher nachweisbar. Dasselbe gilt für eBPF-Rootkits, Hypervisor- und Firmware-Implantate. Dafür braucht es Offline-Forensik: von vertrauenswürdigem Medium booten, RAM-Abbild mit Volatility auswerten.
+- **Die Integrität der Syscall-Tabelle** lässt sich aus dem Userspace nicht prüfen.
+- **Unbekannte Malware.** Ohne passende Signatur bleiben nur Heuristiken. Die Erkennung hängt direkt davon ab, wie **aktuell die Hash-Listen und Regeln** sind; eingebaut ist nur der EICAR-Testeintrag plus einige breite Heuristik-Regeln.
+- **Paket-Prüfsummen und lokale Baselines** liegen auf derselben Platte. Ein Angreifer mit root kann sie mitfälschen. Baselines deshalb extern aufbewahren.
+- **Windows:** Prozess-Kommandozeilen werden noch nicht gelesen (PEB), geplante Aufgaben nur aus dem XML-Speicher, WMI-Subscriptions noch gar nicht. Der Windows-Code ist typgeprüft und unit-getestet, die Laufzeittests auf echten Windows-Systemen stehen aber noch aus (siehe Roadmap).
+- **Fehlalarme** sind bei Heuristiken unvermeidbar. Typische Fälle: RWX-Speicher bei JIT-Runtimes, gelöschte Binaries nach Paket-Updates, ungewöhnliche, aber legitime SUID-Programme von Drittanbietern, Ports aus der Liste „verdächtiger Ports“, out-of-tree-Kernelmodule wie NVIDIA, VirtualBox oder ZFS. Jeder Fund nennt deshalb in `reason` auch die bekannten harmlosen Ursachen.
+- **Race Conditions:** Cross-View-Prüfungen wiederholen jeden Kandidaten, bevor sie ihn melden. Ein Prozess, der genau zwischen zwei Schnappschüssen startet, kann trotzdem einmalig auftauchen. Ein zweiter Scan bestätigt oder entkräftet den Fund.
+
+**GrabSEC ändert nie etwas.** Es löscht nichts, verschiebt nichts in Quarantäne, beendet keine Prozesse und schreibt keine Konfiguration. Die einzigen Schreibzugriffe sind die Ausgabedateien, die du mit `--output` oder `baseline create --out` angibst.
+
+## Erweitern
+
+Neues Prüfmodul:
+
+1. `CheckModule` implementieren (`id`, `description`, `category`, `analysis`, `run`; optional `privilege_need`, `os_families`, `is_deep`). Portable Module gehören nach `crates/grabsec-checks/src/common/`, OS-spezifische nach `linux/`, `windows/` oder `bsd/`.
+2. In `crates/grabsec-checks/src/registry.rs` registrieren.
+3. Tests für die reine Logik schreiben, zum Beispiel einen Parser oder eine Bewertungsfunktion.
+
+Der Kern (`grabsec-core`) muss dafür nicht angefasst werden. Neue Datenquellen für **alle** Plattformen kommen in den `Platform`-Trait; OS-spezifische Primitive bleiben im jeweiligen `grabsec-platform`-Modul.
+
+Neue Regelsätze brauchen keine Code-Änderung: `--rules`, `--hashes` und `--ioc-ips` verwenden. Standardregeln für alle Nutzer gehören nach `rules/`; sie werden beim Build eingebettet.
+
+## Lizenz
+
+GrabSEC steht unter der **MIT-Lizenz**, siehe [LICENSE](LICENSE).
+
+Gründe: MIT ist kurz, gut verständlich und mit nahezu allen anderen Lizenzen kompatibel, auch mit GPLv2 und GPLv3. Das Tool darf deshalb frei in kommerzielle IR-, SOC- und Forensik-Werkzeuge eingebunden werden. Das senkt die Hürde für Nutzung, Beiträge und Integration, und davon lebt ein Werkzeug, das aktuelle Regeln und Fehlalarm-Rückmeldungen braucht. Beiträge werden ebenfalls unter MIT lizenziert.
+
+## Mitwirken
+
+Beiträge sind willkommen, besonders Regeln, Fehlalarm-Meldungen und neue Plattformmodule. Details stehen in [CONTRIBUTING.md](CONTRIBUTING.md), Sicherheitslücken bitte gemäß [SECURITY.md](SECURITY.md) melden.

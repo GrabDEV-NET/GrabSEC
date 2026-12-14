@@ -1,0 +1,320 @@
+//! `grabsec` command line interface.
+
+use std::io::{IsTerminal, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, bail};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use grabsec_checks::common::integrity::create_baseline;
+use grabsec_checks::{ResourceOptions, Resources, all_modules};
+use grabsec_core::engine::EngineEvent;
+use grabsec_core::output::{render_console, render_json};
+use grabsec_core::util::parse_size;
+use grabsec_core::{Engine, ModuleSelection, ModuleStatus, ScanConfig, ScanContext, Severity};
+use grabsec_signatures::hashing::{Wanted, hash_file};
+use grabsec_signatures::yara::RuleSet;
+
+const ABOUT: &str = "GrabSEC – read-only host security scanner.\n\n\
+Combines static analysis (hashes, YARA rules, configuration, integrity) with dynamic \
+analysis (processes, memory, sockets, cross-view rootkit checks). It never deletes or \
+modifies anything. Run as root/Administrator for full coverage.";
+
+#[derive(Parser)]
+#[command(name = "grabsec", version, about = ABOUT, long_about = None)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Scan this host (default modules unless --modules is given).
+    Scan(ScanArgs),
+    /// List available modules on this platform.
+    Modules,
+    /// Integrity baselines.
+    Baseline {
+        #[command(subcommand)]
+        cmd: BaselineCmd,
+    },
+    /// Print MD5/SHA-1/SHA-256 of files.
+    Hash {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Validate YARA rule files/directories and list the rules.
+    Rules {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum BaselineCmd {
+    /// Hash critical system files into a baseline JSON file.
+    Create {
+        /// Output file (store it off-host!).
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Paths to include instead of the platform's critical paths.
+        #[arg(short, long = "path")]
+        paths: Vec<PathBuf>,
+        #[arg(long, default_value_t = 16)]
+        max_depth: usize,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
+enum Format {
+    Text,
+    Json,
+}
+
+#[derive(Args)]
+struct ScanArgs {
+    /// Only run these modules (comma separated ids, see `grabsec modules`).
+    #[arg(short, long, value_delimiter = ',')]
+    modules: Vec<String>,
+    /// Skip these modules.
+    #[arg(short = 'x', long, value_delimiter = ',')]
+    exclude: Vec<String>,
+    /// Files/directories for signature scans (default: platform hot spots).
+    #[arg(short, long = "path")]
+    paths: Vec<PathBuf>,
+    /// Additional hash lists (file or directory).
+    #[arg(long = "hashes")]
+    hashes: Vec<PathBuf>,
+    /// Additional YARA rules (file or directory).
+    #[arg(long = "rules")]
+    rules: Vec<PathBuf>,
+    /// IOC IP address lists (one IP per line, optional `;description`).
+    #[arg(long = "ioc-ips")]
+    ioc_ips: Vec<PathBuf>,
+    /// Do not load the built-in rules and hashes.
+    #[arg(long)]
+    no_builtin: bool,
+    /// Integrity baseline to compare against.
+    #[arg(long)]
+    baseline: Option<PathBuf>,
+    /// Enable expensive checks (full PID range, process memory YARA scan).
+    #[arg(long)]
+    deep: bool,
+    /// Skip files larger than this (e.g. 32M, 1G).
+    #[arg(long, default_value = "32M", value_parser = parse_size)]
+    max_file_size: u64,
+    /// Maximum directory recursion depth.
+    #[arg(long, default_value_t = 8)]
+    max_depth: usize,
+    /// Output format.
+    #[arg(short, long, value_enum, default_value_t = Format::Text)]
+    format: Format,
+    /// Write the report to a file instead of stdout.
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// Hide findings below this severity (info, low, medium, high, critical).
+    #[arg(long, default_value = "low")]
+    min_severity: Severity,
+    /// Exit with code 1 if a finding at or above this severity exists.
+    #[arg(long, default_value = "high")]
+    fail_on: Severity,
+    /// Disable ANSI colours.
+    #[arg(long)]
+    no_color: bool,
+    /// No progress output on stderr.
+    #[arg(short, long)]
+    quiet: bool,
+}
+
+fn main() -> ExitCode {
+    #[cfg(windows)]
+    grabsec_platform::windows::enable_ansi_console();
+
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => {
+            eprintln!("grabsec: error: {e:#}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<u8> {
+    match cli.command {
+        Command::Scan(a) => scan(a),
+        Command::Modules => {
+            let res = Arc::new(Resources::builtin());
+            let platform = grabsec_platform::current();
+            let family = platform.host_info().os_family;
+            println!("{:<22} {:<8} {:<12} {:<12} DESCRIPTION", "ID", "TYPE", "CATEGORY", "PRIVILEGES");
+            for m in all_modules(res) {
+                let fam = m.os_families();
+                if !fam.is_empty() && !fam.contains(&family) {
+                    continue;
+                }
+                let privs = match m.privilege_need() {
+                    grabsec_core::PrivilegeNeed::None => "none",
+                    grabsec_core::PrivilegeNeed::Recommended => "recommended",
+                    grabsec_core::PrivilegeNeed::Required => "required",
+                };
+                println!(
+                    "{:<22} {:<8} {:<12} {:<12} {}{}",
+                    m.id(),
+                    m.analysis(),
+                    m.category(),
+                    privs,
+                    m.description(),
+                    if m.is_deep() { " [deep]" } else { "" }
+                );
+            }
+            Ok(0)
+        }
+        Command::Baseline { cmd: BaselineCmd::Create { out, paths, max_depth } } => {
+            let platform = grabsec_platform::current();
+            let roots = if paths.is_empty() { platform.critical_paths() } else { paths };
+            if roots.is_empty() {
+                bail!("no paths to baseline");
+            }
+            eprintln!("Hashing {} root path(s)…", roots.len());
+            let (b, unreadable) = create_baseline(&roots, max_depth, &platform.host_info().hostname);
+            let json = serde_json::to_string_pretty(&b)?;
+            std::fs::write(&out, json).with_context(|| format!("writing {}", out.display()))?;
+            eprintln!(
+                "Baseline with {} entries written to {}{}",
+                b.entries.len(),
+                out.display(),
+                if unreadable > 0 { format!(" ({unreadable} unreadable – run elevated)") } else { String::new() }
+            );
+            eprintln!("Store it off-host: a local attacker with root could modify it.");
+            Ok(0)
+        }
+        Command::Hash { files } => {
+            let mut failed = false;
+            for f in files {
+                match hash_file(&f, Wanted::ALL) {
+                    Ok(h) => println!(
+                        "{}\n  md5    {}\n  sha1   {}\n  sha256 {}\n  size   {}",
+                        f.display(),
+                        h.md5.unwrap_or_default(),
+                        h.sha1.unwrap_or_default(),
+                        h.sha256.unwrap_or_default(),
+                        h.size
+                    ),
+                    Err(e) => {
+                        eprintln!("{}: {e}", f.display());
+                        failed = true;
+                    }
+                }
+            }
+            Ok(if failed { 2 } else { 0 })
+        }
+        Command::Rules { paths } => {
+            let mut bad = false;
+            for p in paths {
+                let (rs, warnings) = RuleSet::load_path(&p);
+                for w in &warnings {
+                    eprintln!("warning: {w}");
+                }
+                bad |= !warnings.is_empty();
+                println!("{}: {} rule(s)", p.display(), rs.len());
+                for r in rs.rule_names() {
+                    println!("  {r}");
+                }
+            }
+            Ok(if bad { 1 } else { 0 })
+        }
+    }
+}
+
+fn scan(a: ScanArgs) -> Result<u8> {
+    let res = Resources::load(&ResourceOptions {
+        hash_paths: a.hashes.clone(),
+        rule_paths: a.rules.clone(),
+        ioc_ip_paths: a.ioc_ips.clone(),
+        no_builtin: a.no_builtin,
+    });
+    let show_progress = !a.quiet && std::io::stderr().is_terminal();
+    for w in &res.warnings {
+        eprintln!("warning: {w}");
+    }
+    let res = Arc::new(res);
+
+    let engine = Engine::new(all_modules(res.clone()));
+    let unknown: Vec<&str> = engine.unknown_ids(&a.modules).into_iter().chain(engine.unknown_ids(&a.exclude)).collect();
+    if !unknown.is_empty() {
+        bail!("unknown module id(s): {} (see `grabsec modules`)", unknown.join(", "));
+    }
+    for p in &a.paths {
+        if !p.exists() {
+            bail!("scan path does not exist: {}", p.display());
+        }
+    }
+
+    let platform = grabsec_platform::current();
+    let config = ScanConfig {
+        scan_paths: a.paths.clone(),
+        max_file_size: a.max_file_size,
+        max_depth: a.max_depth,
+        baseline: a.baseline.clone(),
+        deep: a.deep,
+        ..ScanConfig::default()
+    };
+    let ctx = ScanContext::new(platform.as_ref(), &config);
+    if !ctx.is_elevated() && !a.quiet {
+        eprintln!("note: running without root/Administrator – results will be partial.");
+    }
+    let sel = ModuleSelection { include: a.modules.clone(), exclude: a.exclude.clone(), deep: a.deep };
+
+    let mut report = engine.run(&ctx, &sel, |ev| {
+        if !show_progress {
+            return;
+        }
+        let mut err = std::io::stderr();
+        match ev {
+            EngineEvent::ModuleStarted { id, index, total } => {
+                let _ = write!(err, "\r\x1b[2K[{}/{}] {id} …", index + 1, total);
+            }
+            EngineEvent::ModuleFinished { id, status, findings } => {
+                let s = match status {
+                    ModuleStatus::Failed(e) => format!("failed: {e}"),
+                    other => format!("{} ({findings} findings)", other.label()),
+                };
+                let _ = write!(err, "\r\x1b[2K  {id}: {s}");
+            }
+        }
+        let _ = err.flush();
+    });
+    if show_progress {
+        eprint!("\r\x1b[2K");
+    }
+
+    report.apply_min_severity(a.min_severity);
+    let to_terminal = a.output.is_none() && std::io::stdout().is_terminal();
+    let rendered = match a.format {
+        Format::Json => render_json(&report),
+        Format::Text => render_console(&report, to_terminal && !a.no_color && std::env::var_os("NO_COLOR").is_none()),
+    };
+    match &a.output {
+        Some(path) => {
+            std::fs::write(path, &rendered).with_context(|| format!("writing {}", path.display()))?;
+            if !a.quiet {
+                eprintln!(
+                    "Report written to {} ({} findings, highest: {})",
+                    path.display(),
+                    report.summary.total,
+                    report.summary.highest.map(|s| s.to_string()).unwrap_or_else(|| "none".into())
+                );
+            }
+        }
+        None => {
+            let mut out = std::io::stdout().lock();
+            out.write_all(rendered.as_bytes())?;
+            if a.format == Format::Json {
+                writeln!(out)?;
+            }
+        }
+    }
+    Ok(report.exit_code(a.fail_on) as u8)
+}

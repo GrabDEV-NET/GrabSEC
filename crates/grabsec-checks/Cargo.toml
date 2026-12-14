@@ -1,0 +1,26 @@
+[package]
+name = "grabsec-checks"
+description = "Check modules (static and dynamic analysis) for GrabSEC"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+grabsec-core.workspace = true
+grabsec-platform.workspace = true
+grabsec-signatures.workspace = true
+humantime.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+# GrabSEC built-in hash list.
+#
+# Format: one hash per line (MD5, SHA-1 or SHA-256, detected by length),
+# optionally followed by ';' and a threat name. Lines starting with '#' are
+# comments. Feeds such as MalwareBazaar's "full_sha256" export can be loaded
+# directly with `--hashes <file>`.
+#
+# The built-in list only contains the harmless EICAR anti-virus test file so
+# the detection path can be verified end to end. Real detection REQUIRES
+# current threat-intelligence lists supplied by you (see README).
+44d88612fea8a8f36de82e1278abb02f;EICAR-Test-File (not a virus)
+3395856ce81f2b7382dee72602f798b642f14140;EICAR-Test-File (not a virus)
+275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f;EICAR-Test-File (not a virus)

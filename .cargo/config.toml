@@ -1,0 +1,23 @@
+# Static linking per platform.
+#
+# Linux:   build for x86_64-unknown-linux-musl (static by default).
+# Windows: static CRT (no vcruntime*.dll needed; only OS system DLLs).
+# FreeBSD: static libc from the base system.
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-unknown-linux-musl]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-unknown-linux-musl]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-unknown-freebsd]
+rustflags = ["-C", "target-feature=+crt-static"]

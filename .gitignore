@@ -1,0 +1,7 @@
+/target
+**/*.rs.bk
+*.pdb
+# local scan output
+/reports/
+grabsec-report*.json
+baseline*.json

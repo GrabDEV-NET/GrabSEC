@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: x86_64-pc-windows-gnu, x86_64-unknown-freebsd
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: clippy (Windows target, type-check only)
+        run: cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+      - name: clippy (FreeBSD target, type-check only)
+        run: cargo clippy --workspace --all-targets --target x86_64-unknown-freebsd -- -D warnings
+
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - run: cargo test --workspace
+      - name: static release build
+        run: |
+          cargo build --release --target x86_64-unknown-linux-musl
+          ldd target/x86_64-unknown-linux-musl/release/grabsec 2>&1 | grep -q "statically linked"
+      - name: smoke scan (unprivileged and root)
+        run: |
+          B=target/x86_64-unknown-linux-musl/release/grabsec
+          $B scan -f json -q -o unpriv.json || test $? -eq 1
+          sudo $B scan -f json -q -o root.json || test $? -eq 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grabsec-x86_64-linux-musl
+          path: target/x86_64-unknown-linux-musl/release/grabsec
+
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - run: cargo build --release --target x86_64-pc-windows-msvc
+      - name: smoke scan (runner is elevated)
+        shell: pwsh
+        run: |
+          .\target\x86_64-pc-windows-msvc\release\grabsec.exe scan -f json -q -o report.json
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grabsec-x86_64-windows
+          path: target/x86_64-pc-windows-msvc/release/grabsec.exe
+
+  test-freebsd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: pkg install -y rust
+          run: |
+            cargo test --workspace
+            cargo build --release
+            ./target/release/grabsec scan -q || test $? -eq 1

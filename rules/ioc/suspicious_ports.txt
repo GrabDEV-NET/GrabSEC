@@ -1,0 +1,30 @@
+# Ports frequently used by backdoors, RATs, reverse shells, IRC botnets and
+# crypto-mining pools. A match is a weak-to-medium indicator only: many of
+# these ports are also used legitimately (e.g. 8333 Bitcoin, 9001 Tor).
+# Format: port;description
+1080;SOCKS proxy (often abused)
+1337;common backdoor / 'leet' port
+2222;alternative SSH (often attacker-installed)
+3333;Stratum mining pool
+4444;Metasploit default handler
+4445;Metasploit alt handler
+5555;Android ADB / common RAT port
+5554;Sasser worm
+6666;IRC botnet C2
+6667;IRC botnet C2
+6668;IRC botnet C2
+6669;IRC botnet C2
+6697;IRC over TLS (botnet C2)
+7777;common RAT port
+8888;common reverse shell / C2 port
+9001;Tor relay (also many RATs)
+9050;Tor SOCKS proxy
+12345;NetBus trojan
+14444;Monero mining pool
+14433;Monero mining pool (TLS)
+20000;common backdoor port
+27374;SubSeven trojan
+31337;Back Orifice / 'eleet'
+45700;Monero mining pool
+54321;common backdoor port
+65535;common backdoor port

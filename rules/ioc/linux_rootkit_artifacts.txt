@@ -1,0 +1,35 @@
+# Files and directories known to be dropped by Linux rootkits and
+# backdoors. Format: path;name
+# Existence is reported as high; if a path exists but does NOT appear in its
+# parent directory listing it is reported as a hidden file (critical).
+/etc/ld.so.preload.bak;generic userland rootkit backup
+/lib/libkeyutils.so.1.9;Ebury SSH backdoor
+/lib64/libkeyutils.so.1.9;Ebury SSH backdoor
+/usr/lib/libkeyutils.so.1.9;Ebury SSH backdoor
+/lib/x86_64-linux-gnu/libkeyutils.so.1.9;Ebury SSH backdoor
+/usr/lib/x86_64-linux-gnu/libkeyutils.so.1.9;Ebury SSH backdoor
+/usr/lib/libsecure.so;Jynx/Azazel-style preload library
+/lib/libsh;Linux Rootkit 5 / generic
+/dev/.lib;hidden directory in /dev
+/dev/.udev/rules.d/root;hidden rootkit directory
+/dev/shm/.x;hidden payload directory
+/usr/share/.bdoor;generic backdoor
+/etc/rc.d/init.d/x;generic rootkit init script
+/usr/bin/.sshd;trojaned sshd copy
+/usr/lib/.lib;hidden library dir
+/tmp/.ICE-unix/.x;hidden payload in X11 socket dir
+/var/tmp/.x;hidden payload directory
+/usr/include/file.h;tOrn / SHV5 config file
+/usr/include/proc.h;tOrn / SHV5 config file
+/usr/include/hosts.h;tOrn / SHV5 config file
+/usr/lib/libext-2.so.0;Enye LKM
+/proc/knark;Knark LKM
+/lib/udev/udev;SHV5 / generic
+/lib/modules/diamorphine.ko;Diamorphine LKM
+/reptile;Reptile LKM install dir
+/lib/udev/reptile;Reptile LKM
+/usr/lib/libprocesshider.so;libprocesshider (LD_PRELOAD process hiding)
+/usr/local/lib/libprocesshider.so;libprocesshider (LD_PRELOAD process hiding)
+/usr/lib/x86_64-linux-gnu/libcurl.so.4.6;fake library name used by miners (check)
+/etc/cron.d/0hourly.bak;persistence backup used by miners
+/root/.ssh/authorized_keys2;legacy keys file often abused for persistence

@@ -1,0 +1,320 @@
+//! `processes`: runtime inspection of running processes (dynamic), plus
+//! signature checks of their executables (static).
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use grabsec_core::module::ModuleError;
+use grabsec_core::util::read_limited;
+use grabsec_core::{
+    AnalysisKind, Category, CheckModule, Finding, ModuleOutput, OsFamily, PrivilegeNeed, ProcessInfo, ScanContext,
+    Severity,
+};
+
+use super::filescan::{hash_finding, yara_findings};
+use crate::patterns;
+use crate::resources::Resources;
+
+pub struct Processes {
+    pub res: Arc<Resources>,
+}
+
+/// Windows system processes and the directory they must run from.
+const WINDOWS_SYSTEM_PROCS: &[&str] = &[
+    "svchost.exe",
+    "lsass.exe",
+    "csrss.exe",
+    "smss.exe",
+    "wininit.exe",
+    "winlogon.exe",
+    "services.exe",
+    "lsaiso.exe",
+    "spoolsv.exe",
+    "taskhostw.exe",
+    "dwm.exe",
+    "conhost.exe",
+    "dllhost.exe",
+    "ctfmon.exe",
+    "sihost.exe",
+    "fontdrvhost.exe",
+    "runtimebroker.exe",
+    "searchindexer.exe",
+    "wmiprvse.exe",
+    "taskhost.exe",
+    "taskhostex.exe",
+    "lsm.exe",
+];
+
+/// Is `p` inside any of `dirs` (case-insensitive on Windows paths)?
+pub fn is_under(p: &Path, dirs: &[PathBuf], case_insensitive: bool) -> bool {
+    let norm = |x: &Path| {
+        let s = x.to_string_lossy().replace('\\', "/");
+        if case_insensitive { s.to_ascii_lowercase() } else { s }
+    };
+    let ps = norm(p);
+    dirs.iter().any(|d| {
+        let ds = norm(d);
+        let ds = ds.trim_end_matches('/');
+        !ds.is_empty() && ps.len() > ds.len() && ps.starts_with(ds) && ps.as_bytes()[ds.len()] == b'/'
+    })
+}
+
+/// Damerau-Levenshtein distance (optimal string alignment): insertions,
+/// deletions, substitutions and adjacent transpositions cost 1.
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = v;
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+/// Windows: a system process name running from outside System32/SysWOW64.
+pub fn windows_masquerade(name: &str, exe: Option<&Path>, system_root: &str) -> Option<String> {
+    let lname = name.to_ascii_lowercase();
+    if WINDOWS_SYSTEM_PROCS.contains(&lname.as_str()) {
+        let exe = exe?;
+        let e = exe.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
+        let root = system_root.to_ascii_lowercase().trim_end_matches('\\').to_string();
+        let ok = [format!("{root}\\system32\\"), format!("{root}\\syswow64\\")]
+            .iter()
+            .any(|d| e.starts_with(d.as_str()) && !e[d.len()..].contains('\\'));
+        return (!ok).then(|| format!("system process name '{name}' runs from unexpected path {}", exe.display()));
+    }
+    // typosquatting: one edit away from a system process name
+    WINDOWS_SYSTEM_PROCS
+        .iter()
+        .find(|s| edit_distance(&lname, s) == 1)
+        .map(|s| format!("process name '{name}' imitates system process '{s}'"))
+}
+
+/// Linux: user-space process pretending to be a kernel thread (`[kworker/0:1]`).
+pub fn linux_kthread_masquerade(p: &ProcessInfo) -> bool {
+    let looks_kthread = p.cmdline.as_deref().is_some_and(|c| {
+        let c = c.trim();
+        c.starts_with('[') && c.ends_with(']')
+    });
+    looks_kthread && p.exe.is_some()
+}
+
+impl CheckModule for Processes {
+    fn id(&self) -> &'static str {
+        "processes"
+    }
+    fn description(&self) -> &'static str {
+        "Running processes: deleted/fileless executables, temp-dir execution, masquerading, suspicious command lines, signature match of executables"
+    }
+    fn category(&self) -> Category {
+        Category::Malware
+    }
+    fn analysis(&self) -> AnalysisKind {
+        AnalysisKind::Dynamic
+    }
+    fn privilege_need(&self) -> PrivilegeNeed {
+        PrivilegeNeed::Recommended
+    }
+
+    fn run(&self, ctx: &ScanContext<'_>) -> Result<ModuleOutput, ModuleError> {
+        let mut out = ModuleOutput::new();
+        let procs = ctx.platform.processes()?;
+        out.absorb_warnings(procs.complete, &procs.warnings);
+        let family = ctx.platform.host_info().os_family;
+        let win = family == OsFamily::Windows;
+        let writable = ctx.platform.user_writable_dirs();
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let self_pid = std::process::id();
+        let mut scanned_exes: HashSet<PathBuf> = HashSet::new();
+
+        for p in &procs.items {
+            out.inspected += 1;
+            if p.pid == self_pid {
+                continue;
+            }
+            let loc = format!("pid {} ({})", p.pid, p.name);
+            let base = |id: &str, sev: Severity, title: String| {
+                Finding::new(id, sev, AnalysisKind::Dynamic, Category::Malware, title)
+                    .location(loc.clone())
+                    .evidence("pid", p.pid)
+                    .evidence("name", &p.name)
+                    .evidence_opt("exe", p.exe.as_ref().map(|e| e.display().to_string()))
+                    .evidence_opt("cmdline", p.cmdline.as_ref())
+                    .evidence_opt("user", p.user.as_ref().or(p.uid.map(|u| u.to_string()).as_ref()))
+            };
+            let exe_str = p.exe.as_ref().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+
+            // fileless (memfd) execution
+            if exe_str.starts_with("/memfd:") {
+                out.push(
+                    base("PROC-002", Severity::High, "Process runs from an in-memory file (memfd)".into())
+                        .reason(
+                            "The executable lives only in memory (memfd_create). This 'fileless' technique is \
+                             used by malware to avoid leaving a file on disk; few legitimate programs do this.",
+                        )
+                        .recommendation("Dump the process memory (/proc/<pid>/exe can be copied) and analyse it."),
+                );
+            } else if p.exe_deleted {
+                let in_tmp = p.exe.as_deref().is_some_and(|e| is_under(e, &writable, win));
+                out.push(
+                    base(
+                        "PROC-001",
+                        if in_tmp { Severity::High } else { Severity::Medium },
+                        "Executable was deleted while the process is running".into(),
+                    )
+                    .reason(
+                        "The binary backing this process no longer exists on disk. Malware deletes itself \
+                         after start to hinder analysis. Benign cause: the package was upgraded and the \
+                         service not yet restarted (common for /usr paths).",
+                    )
+                    .recommendation(
+                        "Check package upgrade history; recover the binary via /proc/<pid>/exe for analysis.",
+                    ),
+                );
+            } else if let Some(exe) = &p.exe
+                && is_under(exe, &writable, win)
+            {
+                out.push(
+                    base("PROC-003", Severity::High, "Process executes from a user-writable temporary location".into())
+                        .reason(
+                            "Executables started from temp/world-writable directories are a classic sign of \
+                             droppers, miners and post-exploitation tools. Installers and some updaters do \
+                             this legitimately for a short time.",
+                        )
+                        .recommendation("Identify the parent process and how the file was created."),
+                );
+            }
+
+            // masquerading
+            match family {
+                OsFamily::Linux if linux_kthread_masquerade(p) => out.push(
+                    base("PROC-004", Severity::High, "User-space process disguised as a kernel thread".into())
+                        .reason(
+                            "The command line is set to a bracketed kernel-thread style name (e.g. \
+                             '[kworker/0:1]'), but the process has a user-space executable. Real kernel \
+                             threads have no executable. This is a common hiding trick of Linux malware.",
+                        )
+                        .recommendation("Inspect /proc/<pid>/exe and the process' network connections."),
+                ),
+                OsFamily::Windows => {
+                    if let Some(why) = windows_masquerade(&p.name, p.exe.as_deref(), &system_root) {
+                        out.push(
+                            base("PROC-005", Severity::High, "Possible system process masquerading".into())
+                                .reason(format!(
+                                    "{why}. Malware commonly uses names of critical Windows processes to blend in."
+                                ))
+                                .recommendation("Verify the file's signature and location."),
+                        );
+                    }
+                }
+                _ => {}
+            }
+
+            // command line heuristics
+            if let Some(cmd) = &p.cmdline {
+                let hits = patterns::assess_process(cmd);
+                if let Some(sev) = patterns::max_severity(&hits) {
+                    out.push(
+                        base("PROC-006", sev, "Suspicious process command line".into())
+                            .reason(format!("Command line matches: {}.", patterns::describe(&hits)))
+                            .recommendation("Review what this process does and who started it."),
+                    );
+                }
+            }
+
+            // static signature checks on the executable (once per path)
+            if let Some(exe) = &p.exe
+                && !p.exe_deleted
+                && scanned_exes.insert(exe.clone())
+            {
+                let ctxs = format!("executable of running process {loc}");
+                if let Some(f) = hash_finding(&self.res, exe, Some(&ctxs)) {
+                    out.push(f);
+                }
+                if !self.res.rules.is_empty()
+                    && let Ok(meta) = std::fs::metadata(exe)
+                    && meta.len() <= ctx.config.max_file_size
+                    && let Ok(data) = read_limited(exe, ctx.config.max_file_size)
+                {
+                    let m = self.res.rules.scan(&data);
+                    out.findings.extend(yara_findings(
+                        m,
+                        &exe.display().to_string(),
+                        AnalysisKind::Static,
+                        "MAL-YARA-002",
+                        Some(&ctxs),
+                    ));
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_containment() {
+        let dirs = vec![PathBuf::from("/tmp"), PathBuf::from(r"C:\Users\Public\")];
+        assert!(is_under(Path::new("/tmp/x/y"), &dirs, false));
+        assert!(!is_under(Path::new("/tmpfoo/x"), &dirs, false));
+        assert!(!is_under(Path::new("/tmp"), &dirs, false));
+        assert!(is_under(Path::new(r"c:\users\public\evil.exe"), &dirs, true));
+        assert!(!is_under(Path::new(r"c:\users\public\evil.exe"), &dirs, false));
+    }
+
+    #[test]
+    fn windows_masquerading() {
+        let root = r"C:\Windows";
+        assert!(windows_masquerade("svchost.exe", Some(Path::new(r"C:\Windows\System32\svchost.exe")), root).is_none());
+        assert!(windows_masquerade("svchost.exe", Some(Path::new(r"C:\Windows\SysWOW64\svchost.exe")), root).is_none());
+        assert!(
+            windows_masquerade("svchost.exe", Some(Path::new(r"C:\Users\bob\AppData\svchost.exe")), root).is_some()
+        );
+        assert!(windows_masquerade("lsass.exe", Some(Path::new(r"C:\Windows\System32\x\lsass.exe")), root).is_some());
+        assert!(windows_masquerade("svchost.exe", None, root).is_none()); // unknown path: no claim
+        assert!(windows_masquerade("scvhost.exe", None, root).is_some()); // typo-squat
+        assert!(windows_masquerade("lsas.exe", None, root).is_some());
+        assert!(windows_masquerade("notepad.exe", None, root).is_none());
+        assert!(windows_masquerade("chrome.exe", None, root).is_none());
+        assert!(windows_masquerade("dashost.exe", None, root).is_none()); // legit, 2 edits from dllhost
+        assert!(windows_masquerade("svch0st.exe", None, root).is_some());
+    }
+
+    #[test]
+    fn kthread_masquerade() {
+        let mut p = ProcessInfo {
+            pid: 99,
+            name: "kworker".into(),
+            cmdline: Some("[kworker/0:2]".into()),
+            ..Default::default()
+        };
+        assert!(!linux_kthread_masquerade(&p)); // no exe -> real kernel thread or unreadable
+        p.exe = Some(PathBuf::from("/tmp/.k"));
+        assert!(linux_kthread_masquerade(&p));
+    }
+
+    #[test]
+    fn levenshtein() {
+        assert_eq!(edit_distance("svchost", "scvhost"), 1);
+        assert_eq!(edit_distance("dashost", "dllhost"), 2);
+        assert_eq!(edit_distance("lsass", "lsas"), 1);
+        assert_eq!(edit_distance("", "abc"), 3);
+    }
+}

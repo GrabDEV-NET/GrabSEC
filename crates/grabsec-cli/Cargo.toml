@@ -1,0 +1,31 @@
+[package]
+name = "grabsec"
+description = "GrabSEC – read-only, cross-platform host security scanner (malware, rootkits, persistence, integrity, network, hardening)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+keywords = ["security", "forensics", "rootkit", "yara", "incident-response"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "grabsec"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+grabsec-checks.workspace = true
+grabsec-core.workspace = true
+grabsec-platform.workspace = true
+grabsec-signatures.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

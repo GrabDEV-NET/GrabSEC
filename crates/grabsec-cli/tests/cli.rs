@@ -1,0 +1,125 @@
+//! End-to-end tests of the `grabsec` binary.
+
+use std::process::Command;
+
+fn grabsec() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_grabsec"))
+}
+
+/// The EICAR test string, assembled at runtime so this source file itself
+/// does not trigger anti-virus scanners.
+fn eicar() -> String {
+    let parts = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$", "EICAR-STANDARD-ANTIVIRUS-TEST-FILE", "!$H+H*"];
+    parts.concat()
+}
+
+#[test]
+fn lists_modules() {
+    let out = grabsec().arg("modules").output().unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    for id in ["hash-scan", "yara-scan", "persistence", "processes", "network", "integrity-baseline"] {
+        assert!(s.contains(id), "module {id} missing:\n{s}");
+    }
+}
+
+#[test]
+fn detects_eicar_by_hash_and_yara_json() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("eicar.com"), eicar()).unwrap();
+    std::fs::write(dir.path().join("benign.txt"), "hello world").unwrap();
+
+    let out = grabsec()
+        .args(["scan", "--modules", "hash-scan,yara-scan", "--format", "json", "--quiet", "--path"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    // findings >= high => exit code 1
+    assert_eq!(out.status.code(), Some(1), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["tool"], "grabsec");
+    let findings = report["findings"].as_array().unwrap();
+    let hash = findings.iter().find(|f| f["rule_id"] == "MAL-HASH-001").expect("hash finding");
+    assert_eq!(hash["severity"], "critical");
+    assert_eq!(hash["analysis"], "static");
+    assert!(hash["location"].as_str().unwrap().ends_with("eicar.com"));
+    let yara = findings.iter().find(|f| f["rule_id"] == "MAL-YARA-001").expect("yara finding");
+    assert_eq!(yara["evidence"]["rule"], "GrabSEC_EICAR_Test_File");
+    assert!(findings.iter().all(|f| !f["location"].as_str().unwrap_or("").ends_with("benign.txt")));
+    assert_eq!(report["summary"]["highest"], "critical");
+}
+
+#[test]
+fn custom_rules_and_hash_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::write(data.join("sample.bin"), b"MZ\x90\x00 totally-evil-marker").unwrap();
+    let rules = dir.path().join("my.yar");
+    std::fs::write(
+        &rules,
+        "rule Custom_Marker { meta: severity = \"medium\" strings: $a = \"totally-evil-marker\" condition: uint16(0) == 0x5A4D and $a }",
+    )
+    .unwrap();
+    let out = grabsec()
+        .args(["scan", "-m", "yara-scan", "--no-builtin", "-f", "json", "-q", "--fail-on", "critical", "--rules"])
+        .arg(&rules)
+        .arg("--path")
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let f = &report["findings"][0];
+    assert_eq!(f["evidence"]["rule"], "Custom_Marker");
+    assert_eq!(f["severity"], "medium");
+}
+
+#[test]
+fn baseline_roundtrip_detects_tampering() {
+    let dir = tempfile::tempdir().unwrap();
+    let watched = dir.path().join("watched");
+    std::fs::create_dir(&watched).unwrap();
+    std::fs::write(watched.join("tool"), b"original").unwrap();
+    let base = dir.path().join("base.json");
+    let st = grabsec().args(["baseline", "create", "--out"]).arg(&base).arg("--path").arg(&watched).output().unwrap();
+    assert!(st.status.success(), "{}", String::from_utf8_lossy(&st.stderr));
+
+    std::fs::write(watched.join("tool"), b"trojaned").unwrap();
+    std::fs::write(watched.join("new"), b"x").unwrap();
+    let out = grabsec()
+        .args(["scan", "-m", "integrity-baseline", "-f", "json", "-q", "--baseline"])
+        .arg(&base)
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let ids: Vec<&str> = report["findings"].as_array().unwrap().iter().filter_map(|f| f["rule_id"].as_str()).collect();
+    assert!(ids.contains(&"INT-001"), "{ids:?}");
+    assert!(ids.contains(&"INT-004"), "{ids:?}");
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn rejects_unknown_module() {
+    let out = grabsec().args(["scan", "-m", "does-not-exist", "-q"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown module"));
+}
+
+#[test]
+fn full_default_scan_produces_valid_json() {
+    // Runs every default module against the live host (unprivileged in CI).
+    let out = grabsec()
+        .args(["scan", "-f", "json", "-q", "--min-severity", "info", "-x", "linux-pkg-integrity"])
+        .output()
+        .unwrap();
+    assert!(matches!(out.status.code(), Some(0 | 1)), "{}", String::from_utf8_lossy(&out.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    for m in report["modules"].as_array().unwrap() {
+        assert_ne!(m["status"]["state"], "failed", "module failed: {m}");
+    }
+    for f in report["findings"].as_array().unwrap() {
+        assert!(matches!(f["analysis"].as_str(), Some("static" | "dynamic")));
+        assert!(!f["reason"].as_str().unwrap().is_empty(), "finding without reason: {f}");
+    }
+}
