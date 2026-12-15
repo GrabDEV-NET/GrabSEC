@@ -242,6 +242,32 @@ mod tests {
     }
 
     #[test]
+    fn windows_paths_with_spaces_and_commas() {
+        let none = |_: &str| false;
+        // unquoted path with spaces, nothing on disk: cut at the .exe
+        assert_eq!(
+            extract_target_with(r"C:\Program Files (x86)\Vendor\App\upd.exe /svc", &none),
+            Some(PathBuf::from(r"C:\Program Files (x86)\Vendor\App\upd.exe"))
+        );
+        // startup .lnk with spaces
+        assert_eq!(
+            extract_target_with(r"C:\ProgramData\Start Menu\Programs\StartUp\My Tool.lnk", &none),
+            Some(PathBuf::from(r"C:\ProgramData\Start Menu\Programs\StartUp\My Tool.lnk"))
+        );
+        // Userinit has a trailing comma
+        assert_eq!(
+            extract_target_with(r"C:\Windows\system32\userinit.exe,", &none),
+            Some(PathBuf::from(r"C:\Windows\system32\userinit.exe"))
+        );
+        // longest existing prefix wins (CreateProcess semantics)
+        let exists = |p: &str| p == r"C:\Program Files\A B\run";
+        assert_eq!(
+            extract_target_with(r"C:\Program Files\A B\run --flag", &exists),
+            Some(PathBuf::from(r"C:\Program Files\A B\run"))
+        );
+    }
+
+    #[test]
     fn env_expansion() {
         // SAFETY (test only): single-threaded use of a unique variable name.
         unsafe { std::env::set_var("GRABSEC_TEST_DIR", r"C:\X") };
