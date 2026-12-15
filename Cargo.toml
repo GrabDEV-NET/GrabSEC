@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
@@ -17,10 +17,10 @@ repository = "https://github.com/GrabDEV-NET/GrabSEC"
 authors = ["GrabDEV.NET"]
 
 [workspace.dependencies]
-grabsec-core = { path = "crates/grabsec-core", version = "0.1.0" }
-grabsec-signatures = { path = "crates/grabsec-signatures", version = "0.1.0" }
-grabsec-platform = { path = "crates/grabsec-platform", version = "0.1.0" }
-grabsec-checks = { path = "crates/grabsec-checks", version = "0.1.0" }
+grabsec-core = { path = "crates/grabsec-core", version = "0.1.1" }
+grabsec-signatures = { path = "crates/grabsec-signatures", version = "0.1.1" }
+grabsec-platform = { path = "crates/grabsec-platform", version = "0.1.1" }
+grabsec-checks = { path = "crates/grabsec-checks", version = "0.1.1" }
 
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }

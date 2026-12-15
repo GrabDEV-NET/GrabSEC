@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - run: cargo build --release --locked --target x86_64-unknown-linux-musl
+      - name: package
+        run: |
+          B=target/x86_64-unknown-linux-musl/release/grabsec
+          ldd $B 2>&1 | grep -q "statically linked"
+          N=grabsec-${GITHUB_REF_NAME}-x86_64-linux-musl
+          mkdir -p dist/$N && cp $B README.md LICENSE CHANGELOG.md dist/$N/
+          tar -C dist -czf $N.tar.gz $N
+      - uses: actions/upload-artifact@v5
+        with:
+          name: linux
+          path: "*.tar.gz"
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: package
+        shell: pwsh
+        run: |
+          $n = "grabsec-$env:GITHUB_REF_NAME-x86_64-windows"
+          New-Item -ItemType Directory -Path "dist\$n" | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\grabsec.exe, README.md, LICENSE, CHANGELOG.md "dist\$n\"
+          Compress-Archive -Path "dist\$n" -DestinationPath "$n.zip"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: windows
+          path: "*.zip"
+
+  freebsd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: pkg install -y rust
+          run: |
+            cargo build --release --locked --target x86_64-unknown-freebsd
+            N=grabsec-${GITHUB_REF_NAME}-x86_64-freebsd
+            mkdir -p dist/$N && cp target/x86_64-unknown-freebsd/release/grabsec README.md LICENSE CHANGELOG.md dist/$N/
+            tar -C dist -czf $N.tar.gz $N
+      - uses: actions/upload-artifact@v5
+        with:
+          name: freebsd
+          path: "*.tar.gz"
+
+  release:
+    needs: [linux, windows, freebsd]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: assets
+          merge-multiple: true
+      - name: checksums
+        run: cd assets && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: release notes from CHANGELOG
+        run: |
+          V=${GITHUB_REF_NAME#v}
+          awk -v v="$V" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notes.md
+          test -s notes.md || echo "Release $GITHUB_REF_NAME" > notes.md
+      - name: create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" assets/* --title "GrabSEC $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
