@@ -8,6 +8,7 @@ fn grabsec() -> Command {
 
 /// The EICAR test string, assembled at runtime so this source file itself
 /// does not trigger anti-virus scanners.
+#[cfg(unix)]
 fn eicar() -> String {
     let parts = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$", "EICAR-STANDARD-ANTIVIRUS-TEST-FILE", "!$H+H*"];
     parts.concat()
@@ -23,6 +24,9 @@ fn lists_modules() {
     }
 }
 
+// Windows Defender removes the EICAR file the moment it is written, so this
+// test runs on Unix only; `detects_listed_hash` covers the hash path everywhere.
+#[cfg(unix)]
 #[test]
 fn detects_eicar_by_hash_and_yara_json() {
     let dir = tempfile::tempdir().unwrap();
@@ -47,6 +51,35 @@ fn detects_eicar_by_hash_and_yara_json() {
     assert_eq!(yara["evidence"]["rule"], "GrabSEC_EICAR_Test_File");
     assert!(findings.iter().all(|f| !f["location"].as_str().unwrap_or("").ends_with("benign.txt")));
     assert_eq!(report["summary"]["highest"], "critical");
+}
+
+#[test]
+fn detects_listed_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let sample = data.join("sample.bin");
+    std::fs::write(&sample, b"grabsec test sample, not malware").unwrap();
+    // SHA-256 of the sample, computed by grabsec itself
+    let out = grabsec().arg("hash").arg(&sample).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let sha = text.lines().find_map(|l| l.trim().strip_prefix("sha256")).unwrap().trim().to_string();
+    let list = dir.path().join("bad.txt");
+    std::fs::write(&list, format!("{sha};Test.Sample\n")).unwrap();
+
+    let out = grabsec()
+        .args(["scan", "-m", "hash-scan", "--no-builtin", "-f", "json", "-q", "--hashes"])
+        .arg(&list)
+        .arg("--path")
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let f = &report["findings"][0];
+    assert_eq!(f["rule_id"], "MAL-HASH-001");
+    assert_eq!(f["severity"], "critical");
+    assert_eq!(f["evidence"]["sha256"], sha.as_str());
 }
 
 #[test]
@@ -109,10 +142,12 @@ fn rejects_unknown_module() {
 #[test]
 fn full_default_scan_produces_valid_json() {
     // Runs every default module against the live host (unprivileged in CI).
-    let out = grabsec()
-        .args(["scan", "-f", "json", "-q", "--min-severity", "info", "-x", "linux-pkg-integrity"])
-        .output()
-        .unwrap();
+    // The slow dpkg verification only exists on Linux.
+    let mut args = vec!["scan", "-f", "json", "-q", "--min-severity", "info"];
+    if cfg!(target_os = "linux") {
+        args.extend(["-x", "linux-pkg-integrity"]);
+    }
+    let out = grabsec().args(&args).output().unwrap();
     assert!(matches!(out.status.code(), Some(0 | 1)), "{}", String::from_utf8_lossy(&out.stderr));
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     for m in report["modules"].as_array().unwrap() {

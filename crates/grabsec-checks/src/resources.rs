@@ -131,6 +131,16 @@ mod tests {
     }
 
     #[test]
+    fn escaped_credential_theft_rule_still_matches() {
+        // assembled at runtime: no plaintext tool strings in the repository
+        let sample = ["SEK", "URLSA::logon", "passwords ... ", "privi", "lege::debug"].concat();
+        let r = Resources::builtin();
+        let hits = r.rules.scan(sample.as_bytes());
+        assert!(hits.iter().any(|m| m.rule == "GrabSEC_Mimikatz_Strings"), "{hits:?}");
+        assert!(r.rules.scan(b"sekur lsa privilege").iter().all(|m| m.rule != "GrabSEC_Mimikatz_Strings"));
+    }
+
+    #[test]
     fn no_builtin_and_ioc_ips() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("ips.txt");

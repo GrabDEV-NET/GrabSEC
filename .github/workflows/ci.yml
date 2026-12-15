@@ -11,7 +11,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -26,7 +26,7 @@ jobs:
   test-linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl
@@ -40,7 +40,7 @@ jobs:
           B=target/x86_64-unknown-linux-musl/release/grabsec
           $B scan -f json -q -o unpriv.json || test $? -eq 1
           sudo $B scan -f json -q -o root.json || test $? -eq 1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: grabsec-x86_64-linux-musl
           path: target/x86_64-unknown-linux-musl/release/grabsec
@@ -48,7 +48,7 @@ jobs:
   test-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace
       - run: cargo build --release --target x86_64-pc-windows-msvc
@@ -58,7 +58,7 @@ jobs:
           .\target\x86_64-pc-windows-msvc\release\grabsec.exe scan -f json -q -o report.json
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           exit 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: grabsec-x86_64-windows
           path: target/x86_64-pc-windows-msvc/release/grabsec.exe
@@ -66,7 +66,7 @@ jobs:
   test-freebsd:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: vmactions/freebsd-vm@v1
         with:
           usesh: true

@@ -75,13 +75,14 @@ rule GrabSEC_Mimikatz_Strings : windows credential_theft
     meta:
         description = "Mimikatz / credential dumping tool strings"
         severity = "critical"
+        note = "strings are \\x-escaped so this rule file and grabsec binaries are not flagged by AV themselves"
     strings:
-        $a = "sekurlsa::logonpasswords" nocase
-        $b = "gentilkiwi" nocase
-        $c = "lsadump::sam" nocase
-        $d = "privilege::debug" nocase
-        $e = "kerberos::golden" nocase
-        $w = "sekurlsa" wide nocase
+        $a = "s\x65kurlsa::logonpasswords" nocase
+        $b = "g\x65ntilkiwi" nocase
+        $c = "lsa\x64ump::sam" nocase
+        $d = "privil\x65ge::debug" nocase
+        $e = "k\x65rberos::golden" nocase
+        $w = "s\x65kurlsa" wide nocase
     condition:
         2 of them
 }
