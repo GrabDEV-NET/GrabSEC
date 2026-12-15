@@ -158,3 +158,21 @@ fn full_default_scan_produces_valid_json() {
         assert!(!f["reason"].as_str().unwrap().is_empty(), "finding without reason: {f}");
     }
 }
+
+/// The shipped binary must not match its own built-in signatures
+/// (regression: v0.1.1 embedded the YARA rules in clear text).
+#[test]
+fn binary_does_not_detect_itself() {
+    let exe = env!("CARGO_BIN_EXE_grabsec");
+    let out = Command::new(exe)
+        // large limit: a skipped (too big) debug binary would pass vacuously
+        .args(["scan", "-q", "--no-color", "-f", "json", "-m", "yara-scan,hash-scan", "--max-file-size", "4G"])
+        .args(["--path", exe])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let yara = v["modules"].as_array().unwrap().iter().find(|m| m["id"] == "yara-scan").unwrap();
+    assert_eq!(yara["inspected"], 1, "binary was not scanned: {yara}");
+    let hits: Vec<_> = v["findings"].as_array().unwrap().iter().map(|f| f["title"].to_string()).collect();
+    assert!(hits.is_empty(), "self-detection: {hits:?}");
+}

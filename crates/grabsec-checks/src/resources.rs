@@ -12,10 +12,18 @@ use std::path::{Path, PathBuf};
 use grabsec_signatures::HashDb;
 use grabsec_signatures::yara::RuleSet;
 
-const BUILTIN_HASHES: &str = include_str!("../../../rules/hashes/builtin-test.txt");
-const BUILTIN_YARA: &str = include_str!("../../../rules/yara/grabsec-default.yar");
-const BUILTIN_PORTS: &str = include_str!("../../../rules/ioc/suspicious_ports.txt");
-const BUILTIN_ARTIFACTS: &str = include_str!("../../../rules/ioc/linux_rootkit_artifacts.txt");
+// The rule files are embedded XOR-masked (see build.rs) so that the binary
+// does not contain its own signatures in clear text and match itself.
+const KEY: &[u8] = b"GrabSEC/rules-mask/v1";
+const BUILTIN_HASHES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hashes.bin"));
+const BUILTIN_YARA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/yara.bin"));
+const BUILTIN_PORTS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ports.bin"));
+const BUILTIN_ARTIFACTS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/artifacts.bin"));
+
+fn unmask(data: &[u8]) -> String {
+    let plain: Vec<u8> = data.iter().enumerate().map(|(i, b)| b ^ KEY[i % KEY.len()] ^ (i as u8)).collect();
+    String::from_utf8(plain).expect("built-in rule files are UTF-8")
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct ResourceOptions {
@@ -58,8 +66,8 @@ impl Resources {
     }
 
     fn load_builtin(&mut self) {
-        self.hashdb.load_str(BUILTIN_HASHES, "builtin");
-        match RuleSet::compile_str(BUILTIN_YARA, "builtin:grabsec-default.yar") {
+        self.hashdb.load_str(&unmask(BUILTIN_HASHES), "builtin");
+        match RuleSet::compile_str(&unmask(BUILTIN_YARA), "builtin:grabsec-default.yar") {
             Ok(rs) => self.rules.merge(rs),
             Err(e) => self.warnings.push(format!("built-in YARA rules failed to compile: {e}")),
         }
@@ -71,12 +79,12 @@ impl Resources {
             r.load_builtin();
         }
         // ports and artifacts are heuristics data, always loaded
-        for (k, v) in parse_kv_lines(BUILTIN_PORTS) {
+        for (k, v) in parse_kv_lines(&unmask(BUILTIN_PORTS)) {
             if let Ok(p) = k.parse() {
                 r.suspicious_ports.insert(p, v);
             }
         }
-        r.rootkit_artifacts = parse_kv_lines(BUILTIN_ARTIFACTS);
+        r.rootkit_artifacts = parse_kv_lines(&unmask(BUILTIN_ARTIFACTS));
 
         for p in &opts.hash_paths {
             match r.hashdb.load_path(p) {
@@ -128,6 +136,14 @@ mod tests {
         assert!(r.rules.len() >= 5);
         assert_eq!(r.suspicious_ports.get(&4444).map(String::as_str), Some("Metasploit default handler"));
         assert!(r.rootkit_artifacts.iter().any(|(p, _)| p.contains("libkeyutils")));
+    }
+
+    #[test]
+    fn embedded_rules_unmask_to_repository_files() {
+        let yar = include_str!("../../../rules/yara/grabsec-default.yar");
+        assert_eq!(unmask(BUILTIN_YARA), yar);
+        // masked bytes must not contain the rule text
+        assert!(!BUILTIN_YARA.windows(4).any(|w| w == b"rule"));
     }
 
     #[test]

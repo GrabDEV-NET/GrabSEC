@@ -2,6 +2,11 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Unreleased]
+
+### Behoben
+- GrabSEC erkannte sich selbst als Malware (`MAL-YARA-001`: Reverse Shell, PHP-Webshell, Kryptominer, UPX), sobald das Binary in einem gescannten Ordner lag, z. B. in `/tmp` oder `Downloads`. Ursache: Die eingebauten YARA-Regeln standen im Klartext im Binary. Sie werden jetzt beim Build maskiert eingebettet und erst zur Laufzeit entschlüsselt. Ein Test scannt das gebaute Binary mit sich selbst.
+
 ## [0.1.1] – 2026-12-15
 
 Erste Version mit fertigen Binaries. Zum ersten Mal echt auf Windows und FreeBSD getestet (CI).
@@ -24,5 +29,6 @@ Erste Version mit fertigen Binaries. Zum ersten Mal echt auf Windows und FreeBSD
 
 Erste Version (MVP): Workspace mit Kern, Signaturen, Plattformschicht, Prüfmodulen und CLI; statische und dynamische Analyse für Linux, Windows und BSD.
 
+[Unreleased]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.1.1...HEAD
 [0.1.1]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/GrabDEV-NET/GrabSEC/releases/tag/v0.1.0
