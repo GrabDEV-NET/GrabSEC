@@ -55,7 +55,10 @@ jobs:
       - name: smoke scan (runner is elevated)
         shell: pwsh
         run: |
-          .\target\x86_64-pc-windows-msvc\release\grabsec.exe scan -f json -q -o report.json
+          $b = ".\target\x86_64-pc-windows-msvc\release\grabsec.exe"
+          & $b scan --no-color -q
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          & $b scan -f json -q -o report.json
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           exit 0
       - uses: actions/upload-artifact@v5

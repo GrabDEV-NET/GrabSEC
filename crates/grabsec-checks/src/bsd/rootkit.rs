@@ -59,9 +59,7 @@ impl CheckModule for FreeBsdRootkit {
         }
         if let Some(ps) = run_tool("/bin/ps", &["-axo", "pid=,ppid=,uid=,comm="]) {
             let ps_pids: HashSet<u32> = parse_ps(&ps).into_iter().map(|p| p.pid).collect();
-            let ps_max = ps_pids.iter().copied().max().unwrap_or(0);
-            let me = std::process::id();
-            for pid in listed.difference(&ps_pids).filter(|p| **p != me && **p <= ps_max && sysctl::pid_exists(**p)) {
+            for pid in super::ps_view_missing(&listed, &ps_pids, std::process::id(), sysctl::pid_exists) {
                 out.push(
                     Finding::new(
                         "BSD-RK-002",
