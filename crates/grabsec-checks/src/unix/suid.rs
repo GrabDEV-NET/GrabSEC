@@ -103,6 +103,24 @@ const KNOWN_SUID: &[&str] = &[
     "fping6",
     "mtr-packet",
     "chromium-sandbox",
+    // FreeBSD base system
+    "atq",
+    "atrm",
+    "batch",
+    "chpass",
+    "ypchpass",
+    "ypchfn",
+    "ypchsh",
+    "dma",
+    "dma-mbox-create",
+    "mksnap_ffs",
+    "poweroff",
+    "ppp",
+    "ulog-helper",
+    "authpf",
+    "authpf-noip",
+    "lpc",
+    "rcmdsh",
 ];
 
 /// Binaries that give a shell / arbitrary file access when SUID (GTFOBins).
@@ -412,6 +430,10 @@ mod tests {
         assert!(!is_dangerous("passwd"));
         assert!(is_known("passwd"));
         assert!(!is_known("backdoor"));
+        // FreeBSD base system programs seen in a stock install
+        for n in ["atq", "chpass", "authpf", "mksnap_ffs", "ulog-helper", "dma", "lpc"] {
+            assert!(is_known(n), "{n}");
+        }
     }
 
     #[test]
