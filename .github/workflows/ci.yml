@@ -71,7 +71,9 @@ jobs:
         with:
           usesh: true
           prepare: pkg install -y rust
+          # --target is required: with +crt-static in .cargo/config.toml a
+          # host build would also try to link proc-macros statically.
           run: |
-            cargo test --workspace
-            cargo build --release
-            ./target/release/grabsec scan -q || test $? -eq 1
+            cargo test --workspace --target x86_64-unknown-freebsd
+            cargo build --release --target x86_64-unknown-freebsd
+            ./target/x86_64-unknown-freebsd/release/grabsec scan -q || test $? -eq 1

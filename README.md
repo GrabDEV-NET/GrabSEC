@@ -126,8 +126,11 @@ Nativ auf dem Zielsystem bauen:
 
 ```sh
 pkg install rust          # oder rustup
-cargo build --release     # .cargo/config.toml setzt +crt-static für x86_64-unknown-freebsd
+cargo build --release --target x86_64-unknown-freebsd
+./target/x86_64-unknown-freebsd/release/grabsec --version
 ```
+
+`--target` ist hier Pflicht: `.cargo/config.toml` setzt `+crt-static` für dieses Ziel, und ohne `--target` würde Cargo auch die Proc-Macros (z. B. `clap_derive`) statisch bauen wollen, was nicht geht.
 
 OpenBSD, NetBSD und DragonFly kompilieren mit der BSD-Plattformschicht, haben aber eingeschränkte Prozess- und Socket-Sicht (`ps`, `sockstat`); siehe Roadmap.
 

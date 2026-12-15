@@ -3,6 +3,9 @@
 # Linux:   build for x86_64-unknown-linux-musl (static by default).
 # Windows: static CRT (no vcruntime*.dll needed; only OS system DLLs).
 # FreeBSD: static libc from the base system.
+#
+# Always pass --target for statically linked targets: otherwise the flags
+# also apply to host artifacts (proc-macros), which cannot be static.
 
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
