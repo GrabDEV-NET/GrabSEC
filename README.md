@@ -1,5 +1,9 @@
 # GrabSEC
 
+[![CI](https://github.com/GrabDEV-NET/GrabSEC/actions/workflows/ci.yml/badge.svg)](https://github.com/GrabDEV-NET/GrabSEC/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/tag/GrabDEV-NET/GrabSEC?label=release)](https://github.com/GrabDEV-NET/GrabSEC/tags)
+
 **GrabSEC** ist ein plattformübergreifender, **rein lesender** Host-Sicherheitsscanner für Linux, Windows und BSD. Er kombiniert **statische Analyse** (Hashes, YARA-Regeln, Konfigurations- und Integritätsprüfung) mit **dynamischer Laufzeitanalyse** (Prozesse, Speicher, Sockets, Cross-View-Vergleiche zur Rootkit-Erkennung) und liefert pro Fund Schweregrad, Analysetyp und eine Begründung, als Konsolenausgabe oder als JSON.
 
 > **Status: funktionaler Prototyp (MVP, v0.1.0).** Die Kernfunktionen laufen und sind getestet. Was noch fehlt, steht unter [Grenzen](#ehrlich-über-grenzen) und in der [ROADMAP](ROADMAP.md).
@@ -84,6 +88,13 @@ GrabSEC/
 Die Architektur beschreibt [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Installation und Build
+
+Quellcode holen:
+
+```sh
+git clone https://github.com/GrabDEV-NET/GrabSEC.git
+cd GrabSEC
+```
 
 Voraussetzung ist Rust ≥ 1.85 (Edition 2024), installiert über [rustup](https://rustup.rs). GrabSEC hat **keine C-Abhängigkeiten**; ein C-Compiler wird nur als Linker benötigt.
 
@@ -274,4 +285,4 @@ Gründe: MIT ist kurz, gut verständlich und mit nahezu allen anderen Lizenzen k
 
 ## Mitwirken
 
-Beiträge sind willkommen, besonders Regeln, Fehlalarm-Meldungen und neue Plattformmodule. Details stehen in [CONTRIBUTING.md](CONTRIBUTING.md), Sicherheitslücken bitte gemäß [SECURITY.md](SECURITY.md) melden.
+Beiträge sind willkommen, per [Issue](https://github.com/GrabDEV-NET/GrabSEC/issues) oder [Pull Request](https://github.com/GrabDEV-NET/GrabSEC/pulls), besonders Regeln, Fehlalarm-Meldungen und neue Plattformmodule. Details stehen in [CONTRIBUTING.md](CONTRIBUTING.md), Sicherheitslücken bitte gemäß [SECURITY.md](SECURITY.md) melden.

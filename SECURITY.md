@@ -2,7 +2,7 @@
 
 ## Schwachstellen melden
 
-Bitte melde Sicherheitslücken in GrabSEC **nicht** über öffentliche Issues, sondern vertraulich an die Maintainer (Kontaktadresse im Repository-Profil). Hilfreich sind:
+Bitte melde Sicherheitslücken in GrabSEC **nicht** über öffentliche Issues, sondern vertraulich über [GitHub Security Advisories](https://github.com/GrabDEV-NET/GrabSEC/security/advisories/new) an die Maintainer. Hilfreich sind:
 
 - betroffene Version und Plattform,
 - eine Beschreibung und, falls möglich, ein minimaler Reproduktionsfall,
