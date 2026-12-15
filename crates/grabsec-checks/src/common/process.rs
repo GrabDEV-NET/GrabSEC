@@ -85,6 +85,35 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
     d[a.len()][b.len()]
 }
 
+/// How trustworthy a Windows `ProgramData` location is. `ProgramData` itself
+/// is writable by standard users, but vendor folders usually get restrictive
+/// ACLs from their installer. Without an ACL check (roadmap) GrabSEC treats
+/// it as a weaker signal than real temp directories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgramDataClass {
+    /// Not below ProgramData.
+    Outside,
+    /// Known OS component folder (Defender platform, Windows itself).
+    OsComponent,
+    /// Any other ProgramData path.
+    Other,
+}
+
+pub fn classify_program_data(exe: &Path, program_data: &str) -> ProgramDataClass {
+    let e = exe.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
+    let pd = format!("{}\\", program_data.to_ascii_lowercase().trim_end_matches('\\'));
+    if !e.starts_with(&pd) {
+        return ProgramDataClass::Outside;
+    }
+    let rest = &e[pd.len()..];
+    const OS: &[&str] = &[
+        "microsoft\\windows defender\\platform\\",
+        "microsoft\\windows defender advanced threat protection\\",
+        "microsoft\\windows\\",
+    ];
+    if OS.iter().any(|o| rest.starts_with(o)) { ProgramDataClass::OsComponent } else { ProgramDataClass::Other }
+}
+
 /// Windows: a system process name running from outside System32/SysWOW64.
 pub fn windows_masquerade(name: &str, exe: Option<&Path>, system_root: &str) -> Option<String> {
     let lname = name.to_ascii_lowercase();
@@ -92,7 +121,12 @@ pub fn windows_masquerade(name: &str, exe: Option<&Path>, system_root: &str) -> 
         let exe = exe?;
         let e = exe.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
         let root = system_root.to_ascii_lowercase().trim_end_matches('\\').to_string();
-        let ok = [format!("{root}\\system32\\"), format!("{root}\\syswow64\\")]
+        // a few system processes live in a fixed subdirectory of System32
+        let sub = match lname.as_str() {
+            "wmiprvse.exe" => "wbem\\",
+            _ => "",
+        };
+        let ok = [format!("{root}\\system32\\{sub}"), format!("{root}\\syswow64\\{sub}")]
             .iter()
             .any(|d| e.starts_with(d.as_str()) && !e[d.len()..].contains('\\'));
         return (!ok).then(|| format!("system process name '{name}' runs from unexpected path {}", exe.display()));
@@ -138,6 +172,7 @@ impl CheckModule for Processes {
         let win = family == OsFamily::Windows;
         let writable = ctx.platform.user_writable_dirs();
         let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let program_data = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
         let self_pid = std::process::id();
         let mut scanned_exes: HashSet<PathBuf> = HashSet::new();
 
@@ -185,6 +220,21 @@ impl CheckModule for Processes {
                         "Check package upgrade history; recover the binary via /proc/<pid>/exe for analysis.",
                     ),
                 );
+            } else if let Some(exe) = &p.exe
+                && win
+                && classify_program_data(exe, &program_data) != ProgramDataClass::Outside
+            {
+                if classify_program_data(exe, &program_data) == ProgramDataClass::Other {
+                    out.push(
+                        base("PROC-003", Severity::Low, "Process executes from ProgramData".into())
+                            .reason(
+                                "ProgramData is writable by standard users by default, so malware often installs \
+                                 itself there. Most software in vendor subfolders is legitimate (installers set \
+                                 restrictive ACLs); GrabSEC does not check ACLs yet, so this is a weak signal.",
+                            )
+                            .recommendation("Verify the vendor folder, its ACL (icacls) and the file signature."),
+                    );
+                }
             } else if let Some(exe) = &p.exe
                 && is_under(exe, &writable, win)
             {
@@ -289,12 +339,32 @@ mod tests {
         );
         assert!(windows_masquerade("lsass.exe", Some(Path::new(r"C:\Windows\System32\x\lsass.exe")), root).is_some());
         assert!(windows_masquerade("svchost.exe", None, root).is_none()); // unknown path: no claim
+        assert!(
+            windows_masquerade("WmiPrvSE.exe", Some(Path::new(r"C:\Windows\System32\wbem\WmiPrvSE.exe")), root)
+                .is_none()
+        );
+        assert!(
+            windows_masquerade("WmiPrvSE.exe", Some(Path::new(r"C:\Windows\System32\WmiPrvSE.exe")), root).is_some()
+        );
         assert!(windows_masquerade("scvhost.exe", None, root).is_some()); // typo-squat
         assert!(windows_masquerade("lsas.exe", None, root).is_some());
         assert!(windows_masquerade("notepad.exe", None, root).is_none());
         assert!(windows_masquerade("chrome.exe", None, root).is_none());
         assert!(windows_masquerade("dashost.exe", None, root).is_none()); // legit, 2 edits from dllhost
         assert!(windows_masquerade("svch0st.exe", None, root).is_some());
+    }
+
+    #[test]
+    fn program_data_classes() {
+        let pd = r"C:\ProgramData";
+        let c = |p: &str| classify_program_data(Path::new(p), pd);
+        assert_eq!(
+            c(r"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18\MsMpEng.exe"),
+            ProgramDataClass::OsComponent
+        );
+        assert_eq!(c(r"c:\programdata\GitHub\agent.exe"), ProgramDataClass::Other);
+        assert_eq!(c(r"C:\ProgramData2\x.exe"), ProgramDataClass::Outside);
+        assert_eq!(c(r"C:\Windows\x.exe"), ProgramDataClass::Outside);
     }
 
     #[test]

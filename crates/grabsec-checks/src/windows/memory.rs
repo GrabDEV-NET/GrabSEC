@@ -13,6 +13,7 @@ use grabsec_core::{
     AnalysisKind, Category, CheckModule, Finding, ModuleOutput, OsFamily, PrivilegeNeed, ScanContext, Severity,
 };
 use grabsec_platform::parsers_windows::is_write_exec;
+use grabsec_platform::windows::process::module_names;
 use grabsec_platform::windows::process::snapshot;
 use grabsec_platform::windows::{RegionKind, private_exec_regions};
 
@@ -43,6 +44,26 @@ const JIT_PROCESSES: [&str; 22] = [
     "devenv.exe",
     "searchapp.exe",
 ];
+
+/// DLLs of runtimes that JIT-compile code into RWX memory.
+const JIT_RUNTIME_MODULES: &[&str] = &[
+    "clr.dll",      // .NET Framework 4.x
+    "coreclr.dll",  // .NET (Core) 5+
+    "clrjit.dll",   // .NET JIT
+    "mscorwks.dll", // .NET Framework 2.0/3.5
+    "jvm.dll",      // Java HotSpot
+    "mono-2.0-bdwgc.dll",
+    "mono-2.0-sgen.dll",
+    "libnode.dll", // embedded Node.js / V8
+    "v8.dll",
+    "chakra.dll",
+    "jscript9.dll",
+];
+
+/// Which JIT runtime (if any) a module list indicates.
+pub fn jit_runtime(modules: &[String]) -> Option<&'static str> {
+    JIT_RUNTIME_MODULES.iter().copied().find(|m| modules.iter().any(|x| x == m))
+}
 
 fn is_jit(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
@@ -99,7 +120,9 @@ impl CheckModule for WindowsMemory {
             let first: Vec<String> = rwx.iter().take(5).map(|r| format!("{:#x}+{:#x}", r.base, r.size)).collect();
             let private_rx =
                 regions.iter().filter(|r| r.kind == RegionKind::Private && !is_write_exec(r.protect)).count();
-            let jit = is_jit(&p.name);
+            // Prefer evidence (a loaded JIT runtime DLL) over the spoofable name list.
+            let runtime = module_names(p.pid).ok().and_then(|m| jit_runtime(&m));
+            let jit = runtime.is_some() || is_jit(&p.name);
             let (sev, why) = if jit {
                 (
                     Severity::Low,
@@ -131,6 +154,7 @@ impl CheckModule for WindowsMemory {
                 .evidence("rwx_regions", rwx.len())
                 .evidence("rwx_bytes", total)
                 .evidence("first_regions", first.join(", "))
+                .evidence_opt("jit_runtime", runtime)
                 .evidence("private_rx_regions", private_rx)
                 .evidence("jit_runtime", jit)
                 .recommendation(
@@ -157,5 +181,13 @@ mod tests {
         assert!(is_jit("Chrome.EXE"));
         assert!(is_jit("pwsh.exe"));
         assert!(!is_jit("notepad.exe"));
+    }
+
+    #[test]
+    fn detects_jit_runtime_by_module() {
+        let m = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(jit_runtime(&m(&["ntdll.dll", "clr.dll"])), Some("clr.dll"));
+        assert_eq!(jit_runtime(&m(&["ntdll.dll", "coreclr.dll", "clrjit.dll"])), Some("coreclr.dll"));
+        assert_eq!(jit_runtime(&m(&["ntdll.dll", "kernel32.dll"])), None);
     }
 }

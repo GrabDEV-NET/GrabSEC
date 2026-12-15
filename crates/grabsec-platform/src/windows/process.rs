@@ -9,7 +9,8 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, PROCESSENTRY32W, Process32FirstW,
+    Process32NextW, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, VirtualQueryEx};
 use windows_sys::Win32::System::Threading::{
@@ -65,6 +66,30 @@ pub fn snapshot() -> io::Result<Vec<RawProcess>> {
         });
         // SAFETY: as above.
         ok = unsafe { Process32NextW(h.0, &mut e) };
+    }
+    Ok(out)
+}
+
+/// File names of the modules (DLLs) loaded in a process, lower-case.
+/// Needs query/read access to the process; fails for protected processes.
+pub fn module_names(pid: u32) -> io::Result<Vec<String>> {
+    // SAFETY: plain API call; the result is checked.
+    let h = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid) };
+    if h == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    let h = Handle(h);
+    // SAFETY: MODULEENTRY32W is plain data; zeroed is valid, dwSize set below.
+    let mut e: MODULEENTRY32W = unsafe { mem::zeroed() };
+    e.dwSize = mem::size_of::<MODULEENTRY32W>() as u32;
+    let mut out = Vec::new();
+    // SAFETY: valid snapshot handle and initialised entry struct.
+    let mut ok = unsafe { Module32FirstW(h.0, &mut e) };
+    while ok != 0 {
+        let len = e.szModule.iter().position(|c| *c == 0).unwrap_or(e.szModule.len());
+        out.push(String::from_utf16_lossy(&e.szModule[..len]).to_ascii_lowercase());
+        // SAFETY: as above.
+        ok = unsafe { Module32NextW(h.0, &mut e) };
     }
     Ok(out)
 }

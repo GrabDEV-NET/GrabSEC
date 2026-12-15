@@ -250,8 +250,9 @@ impl Platform for WindowsPlatform {
             system_root().join("Temp"),
             drive.join(r"Users\Public"),
             drive.join("$Recycle.Bin"),
-            // Writable by standard users by default (subfolders may differ).
-            program_data(),
+            // ProgramData is deliberately not listed: its root is user-writable,
+            // but vendor subfolders usually are not. The process check rates it
+            // separately (weaker signal) until ACLs are evaluated.
         ];
         for (_, home) in user_profiles() {
             v.push(home.join(r"AppData\Local\Temp"));

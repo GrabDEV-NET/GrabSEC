@@ -49,25 +49,53 @@ fn expand_env(s: &str) -> String {
     out
 }
 
+/// File extensions that end an executable path in a Windows command line.
+const WIN_EXEC_EXT: &[&str] =
+    &[".exe", ".dll", ".sys", ".lnk", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".com", ".scr", ".cpl"];
+
 /// Best-effort extraction of the executable a persistence command starts.
 /// Returns only absolute paths (Unix `/…` or Windows `X:\…`).
+///
+/// Unquoted Windows paths may contain spaces (`C:\Program Files\x.exe /a`);
+/// like `CreateProcess`, the longest prefix that exists on disk wins,
+/// otherwise the prefix ending in a known executable extension.
 pub fn extract_target(cmd: &str) -> Option<PathBuf> {
-    let mut c = cmd.trim().trim_start_matches(['-', '@', ':', '+', '!']);
-    if c.starts_with(r"\SystemRoot\") {
+    extract_target_with(cmd, &|p: &str| std::path::Path::new(p).is_file())
+}
+
+pub fn extract_target_with(cmd: &str, exists: &dyn Fn(&str) -> bool) -> Option<PathBuf> {
+    let c = cmd.trim().trim_start_matches(['-', '@', ':', '+', '!']);
+    if let Some(rest) = c.strip_prefix(r"\SystemRoot\") {
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        return Some(PathBuf::from(format!("{root}{}", &c[11..])));
+        return Some(PathBuf::from(format!("{root}\\{rest}")));
     }
-    let token: String = if let Some(stripped) = c.strip_prefix('"') {
-        stripped.split('"').next()?.to_string()
-    } else {
-        c = c.split_whitespace().next()?;
-        c.to_string()
+    let clean = |t: &str| expand_env(t).trim_end_matches([',', ';']).to_string();
+    let is_win_abs = |t: &str| {
+        let b = t.as_bytes();
+        b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
     };
-    let token = expand_env(&token);
-    let b = token.as_bytes();
-    let unix_abs = token.starts_with('/');
-    let win_abs = b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/');
-    (unix_abs || win_abs).then(|| PathBuf::from(token))
+    let token = if let Some(stripped) = c.strip_prefix('"') {
+        clean(stripped.split('"').next()?)
+    } else {
+        let expanded = expand_env(c);
+        if is_win_abs(&expanded) && expanded.contains(' ') {
+            let parts: Vec<&str> = expanded.split(' ').collect();
+            let prefixes: Vec<String> = (1..=parts.len()).map(|n| parts[..n].join(" ")).collect();
+            let lower = |s: &str| s.to_ascii_lowercase();
+            prefixes
+                .iter()
+                .rev()
+                .map(|p| clean(p))
+                .find(|p| exists(p))
+                .or_else(|| {
+                    prefixes.iter().map(|p| clean(p)).find(|p| WIN_EXEC_EXT.iter().any(|e| lower(p).ends_with(e)))
+                })
+                .unwrap_or_else(|| clean(parts[0]))
+        } else {
+            clean(c.split_whitespace().next()?)
+        }
+    };
+    (token.starts_with('/') || is_win_abs(&token)).then(|| PathBuf::from(token))
 }
 
 impl CheckModule for Persistence {
