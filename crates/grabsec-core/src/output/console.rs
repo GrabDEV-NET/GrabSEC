@@ -123,6 +123,29 @@ pub fn render_console(report: &Report, color: bool) -> String {
         let _ = writeln!(o, "    {}", st.dim(&format!("module: {}", f.module)));
     }
 
+    if !report.suppressions.is_empty() {
+        let _ = writeln!(o, "\n{}", st.bold("Suppressions"));
+        for u in &report.suppressions {
+            let scope = match (&u.location, &u.module) {
+                (Some(l), Some(m)) => format!(" @ {l} [{m}]"),
+                (Some(l), None) => format!(" @ {l}"),
+                (None, Some(m)) => format!(" [{m}]"),
+                (None, None) => String::new(),
+            };
+            let (state, note) = match u.state {
+                crate::suppress::EntryState::Expired => {
+                    ("expired".to_string(), format!(" · expired {}, not applied", u.expires.as_deref().unwrap_or("")))
+                }
+                crate::suppress::EntryState::Active => (
+                    format!("{} hidden", u.matched),
+                    u.expires.as_deref().map(|d| format!(" · valid until {d}")).unwrap_or_default(),
+                ),
+            };
+            let _ = writeln!(o, "  {:<10} {}{scope} – {}", state, u.rule, truncate(&u.reason, 70));
+            let _ = writeln!(o, "  {:<10} {}", "", st.dim(&format!("{}{note}", u.source)));
+        }
+    }
+
     let s = &report.summary;
     let _ = writeln!(o, "\n{}", st.bold("Summary"));
     let counts: Vec<String> = Severity::ALL
@@ -139,6 +162,9 @@ pub fn render_console(report: &Report, color: bool) -> String {
         s.by_analysis.get("dynamic").copied().unwrap_or(0),
         if s.suppressed > 0 { format!(" | {} below threshold hidden", s.suppressed) } else { String::new() }
     );
+    if s.suppressed_by_list > 0 {
+        let _ = writeln!(o, "  {} findings hidden by suppression lists (listed above)", s.suppressed_by_list);
+    }
     let _ = writeln!(
         o,
         "  {}",

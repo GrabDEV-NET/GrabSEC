@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::finding::{AnalysisKind, Category, Finding, Severity};
 use crate::module::ModuleStatus;
 use crate::platform::{HostInfo, PrivilegeInfo};
+use crate::suppress::{EntryState, SuppressionList, SuppressionUse};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModuleRun {
@@ -28,6 +29,9 @@ pub struct Summary {
     pub highest: Option<Severity>,
     /// Findings hidden by `--min-severity`.
     pub suppressed: usize,
+    /// Findings hidden by `--suppress` lists (see `Report::suppressions`).
+    #[serde(default)]
+    pub suppressed_by_list: usize,
 }
 
 impl Summary {
@@ -58,6 +62,9 @@ pub struct Report {
     pub modules: Vec<ModuleRun>,
     pub findings: Vec<Finding>,
     pub summary: Summary,
+    /// Suppression entries of this scan and how many findings each hid.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub suppressions: Vec<SuppressionUse>,
 }
 
 impl Report {
@@ -82,7 +89,38 @@ impl Report {
             modules,
             findings,
             summary,
+            suppressions: Vec::new(),
         }
+    }
+
+    /// Hide findings covered by `list` (applied before `--min-severity`).
+    /// `today` is `YYYY-MM-DD`. Returns warnings for expired and unused
+    /// entries; the per-entry statistics end up in `suppressions`.
+    pub fn apply_suppressions(&mut self, list: &SuppressionList, today: &str) -> Vec<String> {
+        let before = self.findings.len();
+        let (kept, uses) = list.apply(std::mem::take(&mut self.findings), today);
+        self.findings = kept;
+        let hidden = before - self.findings.len();
+        let mut warnings = Vec::new();
+        for u in &uses {
+            match u.state {
+                EntryState::Expired => warnings.push(format!(
+                    "suppression {} ({}) expired on {} and was not applied",
+                    u.source,
+                    u.rule,
+                    u.expires.as_deref().unwrap_or("?")
+                )),
+                EntryState::Active if u.matched == 0 => {
+                    warnings.push(format!("suppression {} ({}) matched no finding", u.source, u.rule))
+                }
+                EntryState::Active => {}
+            }
+        }
+        let by_list = self.summary.suppressed_by_list + hidden;
+        self.summary = Summary::compute(&self.findings, self.summary.suppressed);
+        self.summary.suppressed_by_list = by_list;
+        self.suppressions.extend(uses);
+        warnings
     }
 
     /// Drop findings below `min` and recompute the summary.
@@ -90,7 +128,9 @@ impl Report {
         let before = self.findings.len();
         self.findings.retain(|f| f.severity >= min);
         let suppressed = self.summary.suppressed + (before - self.findings.len());
+        let by_list = self.summary.suppressed_by_list;
         self.summary = Summary::compute(&self.findings, suppressed);
+        self.summary.suppressed_by_list = by_list;
     }
 
     /// Process exit code: 0 = nothing at/above `fail_on`, 1 = findings at or
@@ -179,6 +219,26 @@ mod tests {
         assert_eq!(r.findings.len(), 1);
         assert_eq!(r.summary.suppressed, 1);
         assert_eq!(r.summary.total, 1);
+    }
+
+    #[test]
+    fn suppressions_change_summary_and_exit_code() {
+        let mut r =
+            report(vec![f(Severity::High, AnalysisKind::Static), f(Severity::Low, AnalysisKind::Static)], false);
+        let list = SuppressionList::parse(
+            "[[suppress]]\nrule = \"X\"\nreason = \"accepted\"\n\n[[suppress]]\nrule = \"Y\"\nreason = \"unused\"\n",
+            "s",
+        )
+        .unwrap();
+        let w = r.apply_suppressions(&list, "2026-12-16");
+        assert!(r.findings.is_empty());
+        assert_eq!(r.summary.suppressed_by_list, 2);
+        assert_eq!(r.summary.total, 0);
+        assert_eq!(r.exit_code(Severity::High), 0);
+        assert_eq!(r.suppressions[0].matched, 2);
+        assert_eq!(w, ["suppression s#2 (Y) matched no finding"]);
+        r.apply_min_severity(Severity::Low);
+        assert_eq!(r.summary.suppressed_by_list, 2, "kept across min-severity");
     }
 
     #[test]

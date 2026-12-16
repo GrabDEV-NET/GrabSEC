@@ -1,0 +1,36 @@
+# GrabSEC suppression list – example
+#
+# Use with:  grabsec scan --suppress suppress.toml   (option can be repeated)
+#
+# Only suppress findings you have reviewed. Hidden findings are not deleted:
+# the report counts them per entry ("N hidden"), and entries that match
+# nothing or have expired produce warnings.
+#
+# Keys per entry:
+#   rule      required  rule id ("SSH-003") or prefix with trailing * ("SUID-*")
+#   reason    required  why the finding is accepted (shown in the report)
+#   location  optional  glob on the finding's location: * any text, ? one char
+#                       (case-insensitive on Windows). Use '…' literal strings
+#                       for Windows paths so backslashes need no escaping.
+#   module    optional  module id, e.g. "processes"
+#   expires   optional  date (2027-06-30); afterwards the entry is ignored
+#
+# Safety rules: `rule = "*"` is rejected, unknown keys are an error, and a
+# critical finding is only hidden by an entry with a location.
+
+[[suppress]]
+rule = "SUID-003"
+location = "/usr/lib/*/chrome-sandbox"
+reason = "Chromium sandbox helper, installed by the distribution package"
+
+[[suppress]]
+rule = "LNX-HARD-001"
+location = "/proc/sys/kernel/yama/ptrace_scope"
+reason = "Developer workstation, debugging needs ptrace"
+expires = 2027-06-30
+
+[[suppress]]
+rule = "PROC-003"
+module = "processes"
+location = 'C:\ProgramData\GitHub\HostedComputeAgent\*'
+reason = "GitHub Actions runner agent on CI hosts"

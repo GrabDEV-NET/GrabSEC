@@ -52,5 +52,5 @@ Ein Rootkit muss jede Sicht fälschen, über die sich ein Objekt beobachten läs
 1. Die CLI lädt `Resources` (eingebettete Regeln aus `rules/` plus `--rules/--hashes/--ioc-ips`). Ladeprobleme gibt sie als Warnungen aus.
 2. `ScanContext` bündelt Plattform, Konfiguration und Rechte.
 3. Die Engine führt die ausgewählten Module nacheinander aus und meldet Fortschritt per Callback.
-4. Der `Report` sortiert die Funde nach Schweregrad, berechnet die Zusammenfassung und filtert nach `--min-severity`.
+4. Der `Report` sortiert die Funde nach Schweregrad und berechnet die Zusammenfassung. Danach wendet die CLI die Unterdrückungslisten an (`suppress.rs`, `--suppress`) und filtert zuletzt nach `--min-severity`; beide Schritte zählen, was sie ausblenden.
 5. Renderer: `render_console` (ANSI-Farben nur auf einem TTY, `NO_COLOR` wird respektiert) oder `render_json`.

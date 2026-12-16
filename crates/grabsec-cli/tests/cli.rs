@@ -176,3 +176,63 @@ fn binary_does_not_detect_itself() {
     let hits: Vec<_> = v["findings"].as_array().unwrap().iter().map(|f| f["title"].to_string()).collect();
     assert!(hits.is_empty(), "self-detection: {hits:?}");
 }
+
+/// Suppression lists: a critical finding needs a location-bound entry, the
+/// hidden finding is counted, and a broken list stops the scan.
+#[test]
+fn suppression_list_hides_reviewed_finding() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let sample = data.join("sample.bin");
+    std::fs::write(&sample, b"grabsec suppression test sample").unwrap();
+    let out = grabsec().arg("hash").arg(&sample).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let sha = text.lines().find_map(|l| l.trim().strip_prefix("sha256")).unwrap().trim().to_string();
+    let list = dir.path().join("bad.txt");
+    std::fs::write(&list, format!("{sha};Test.Sample\n")).unwrap();
+
+    let scan = |sup: &std::path::Path| {
+        grabsec()
+            .args(["scan", "-m", "hash-scan", "--no-builtin", "-f", "json", "-q", "--hashes"])
+            .arg(&list)
+            .arg("--path")
+            .arg(&data)
+            .arg("--suppress")
+            .arg(sup)
+            .output()
+            .unwrap()
+    };
+
+    // without location: critical findings are not hidden
+    let broad = dir.path().join("broad.toml");
+    std::fs::write(&broad, "[[suppress]]\nrule = \"MAL-HASH-001\"\nreason = \"test\"\n").unwrap();
+    let out = scan(&broad);
+    assert_eq!(out.status.code(), Some(1));
+    let r: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(r["summary"]["total"], 1);
+    assert_eq!(r["suppressions"][0]["matched"], 0);
+
+    // with location: hidden, counted, exit code 0
+    let narrow = dir.path().join("narrow.toml");
+    let pattern = format!("{}*", data.display());
+    std::fs::write(
+        &narrow,
+        format!("[[suppress]]\nrule = \"MAL-HASH-001\"\nlocation = '{pattern}'\nreason = \"test\"\n"),
+    )
+    .unwrap();
+    let out = scan(&narrow);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let r: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(r["summary"]["total"], 0);
+    assert_eq!(r["summary"]["suppressed_by_list"], 1);
+    assert_eq!(r["suppressions"][0]["matched"], 1);
+    assert_eq!(r["suppressions"][0]["state"], "active");
+
+    // typo in a key: error, no scan
+    let typo = dir.path().join("typo.toml");
+    std::fs::write(&typo, "[[suppress]]\nrule = \"MAL-HASH-001\"\nloction = \"/x\"\nreason = \"test\"\n").unwrap();
+    let out = scan(&typo);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("loction"));
+}

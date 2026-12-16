@@ -12,7 +12,7 @@ use grabsec_checks::{ResourceOptions, Resources, all_modules};
 use grabsec_core::engine::EngineEvent;
 use grabsec_core::output::{render_console, render_json};
 use grabsec_core::util::parse_size;
-use grabsec_core::{Engine, ModuleSelection, ModuleStatus, ScanConfig, ScanContext, Severity};
+use grabsec_core::{Engine, ModuleSelection, ModuleStatus, ScanConfig, ScanContext, Severity, SuppressionList};
 use grabsec_signatures::hashing::{Wanted, hash_file};
 use grabsec_signatures::yara::RuleSet;
 
@@ -95,6 +95,10 @@ struct ScanArgs {
     /// Do not load the built-in rules and hashes.
     #[arg(long)]
     no_builtin: bool,
+    /// Suppression list (TOML) for reviewed false positives; repeatable.
+    /// Hidden findings are counted and listed in the report.
+    #[arg(long, value_name = "FILE")]
+    suppress: Vec<PathBuf>,
     /// Integrity baseline to compare against.
     #[arg(long)]
     baseline: Option<PathBuf>,
@@ -229,6 +233,12 @@ fn run(cli: Cli) -> Result<u8> {
 }
 
 fn scan(a: ScanArgs) -> Result<u8> {
+    // Load suppression lists first: a broken list must stop the scan instead
+    // of silently showing (or hiding) findings.
+    let mut suppressions = SuppressionList::default();
+    for p in &a.suppress {
+        suppressions.merge(SuppressionList::load(p)?);
+    }
     let res = Resources::load(&ResourceOptions {
         hash_paths: a.hashes.clone(),
         rule_paths: a.rules.clone(),
@@ -290,6 +300,13 @@ fn scan(a: ScanArgs) -> Result<u8> {
         eprint!("\r\x1b[2K");
     }
 
+    if !a.suppress.is_empty() {
+        for w in report.apply_suppressions(&suppressions, &grabsec_core::util::today_utc()) {
+            if !a.quiet {
+                eprintln!("warning: {w}");
+            }
+        }
+    }
     report.apply_min_severity(a.min_severity);
     let to_terminal = a.output.is_none() && std::io::stdout().is_terminal();
     let rendered = match a.format {

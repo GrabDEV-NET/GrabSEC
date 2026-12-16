@@ -61,6 +61,12 @@ pub fn parse_size(s: &str) -> Result<u64, String> {
     num.parse::<u64>().map(|n| n * mult).map_err(|_| format!("invalid size '{s}'"))
 }
 
+/// Today's date in UTC as `YYYY-MM-DD` (used for suppression expiry).
+pub fn today_utc() -> String {
+    let t = humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string();
+    t[..10].to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

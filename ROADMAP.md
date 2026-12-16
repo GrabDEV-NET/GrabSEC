@@ -12,9 +12,9 @@ Stand: v0.1.2 (MVP). Die Reihenfolge der Phasen spiegelt das Verhältnis von Nut
 
 ## v0.2 – Robustheit und Verifikation
 
-- [ ] **Laufzeittests auf echten Windows- und FreeBSD-Systemen** in der CI (Windows-Runner, FreeBSD-VM) statt nur Typprüfung
+- [x] **Laufzeittests auf echten Windows- und FreeBSD-Systemen** in der CI (Windows-Runner, FreeBSD-VM) statt nur Typprüfung (v0.1.1)
 - [ ] Testkorpus mit Rootkit-Simulationen in Wegwerf-VMs (Diamorphine, Reptile, libprocesshider) als Integrationstests
-- [ ] Unterdrückungsliste (`--suppress rules.toml`: rule_id + location) für bekannte Fehlalarme
+- [x] Unterdrückungsliste (`--suppress FILE`: rule + location/module, Begründung, Ablaufdatum) für bekannte Fehlalarme
 - [ ] Konfigurationsdatei (`grabsec.toml`) für Pfade, Schwellen und Allowlists
 - [ ] parallele Ausführung unabhängiger Module (`std::thread::scope`) und parallele Dateiscans
 - [ ] Ressourcengrenzen: CPU-Nice/IO-Priorität, globales Zeitbudget

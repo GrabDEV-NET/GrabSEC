@@ -2,6 +2,12 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Unreleased]
+
+### Neu
+- Unterdrückungslisten für geprüfte Fehlalarme: `grabsec scan --suppress FILE` (TOML, mehrfach angebbar). Einträge brauchen `rule` und `reason`, optional `location` (Glob), `module` und `expires`. Pauschale Einträge, unbekannte Schlüssel und Critical-Unterdrückung ohne `location` werden abgelehnt. Der Report zeigt jeden Eintrag mit der Zahl ausgeblendeter Funde; ungenutzte und abgelaufene Einträge erzeugen Warnungen. Beispiel: `rules/suppress.example.toml`.
+- JSON-Report: neue Felder `summary.suppressed_by_list` und `suppressions` (nur additiv, `schema_version` bleibt 1).
+
 ## [0.1.2] – 2026-12-16
 
 ### Behoben
@@ -29,6 +35,7 @@ Erste Version mit fertigen Binaries. Zum ersten Mal echt auf Windows und FreeBSD
 
 Erste Version (MVP): Workspace mit Kern, Signaturen, Plattformschicht, Prüfmodulen und CLI; statische und dynamische Analyse für Linux, Windows und BSD.
 
+[Unreleased]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.1.2...HEAD
 [0.1.2]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/GrabDEV-NET/GrabSEC/releases/tag/v0.1.0

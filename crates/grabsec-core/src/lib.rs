@@ -12,6 +12,7 @@
 //!   privileges). Implementations live in `grabsec-platform`.
 //! * [`engine`] – runs a selection of modules, isolates failures and builds
 //!   a [`Report`](report::Report).
+//! * [`suppress`] – suppression lists for reviewed false positives.
 //! * [`output`] – human readable console output and machine readable JSON.
 //!
 //! GrabSEC is **read-only by design**: nothing in this crate (or in any
@@ -25,6 +26,7 @@ pub mod module;
 pub mod output;
 pub mod platform;
 pub mod report;
+pub mod suppress;
 pub mod util;
 
 pub use context::{ScanConfig, ScanContext};
@@ -36,6 +38,7 @@ pub use platform::{
     ProcessInfo, SocketInfo, SocketProto, SocketState,
 };
 pub use report::{ModuleRun, Report, Summary};
+pub use suppress::{SuppressionList, SuppressionUse};
 
 /// Version of the GrabSEC core, embedded in every report.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

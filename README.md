@@ -182,6 +182,9 @@ sudo grabsec scan -m yara-scan,hash-scan -p /var/www -p /opt
 # Teure Prüfungen: kompletter PID-Bereich, YARA über Prozessspeicher
 sudo grabsec scan --deep
 
+# Geprüfte Fehlalarme ausblenden (Unterdrückungsliste, siehe unten)
+sudo grabsec scan --suppress /etc/grabsec/suppress.toml
+
 # Integrität: Baseline auf sauberem System erzeugen und extern aufbewahren …
 sudo grabsec baseline create --out /mnt/usb/host1-baseline.json
 # … später vergleichen
@@ -204,6 +207,7 @@ Wichtige Optionen von `grabsec scan`:
 | `--max-file-size 32M`, `--max-depth 8` | Grenzen für Dateiscans |
 | `-f, --format text\|json`, `-o, --output FILE` | Ausgabeformat und Zieldatei |
 | `--min-severity low` | Funde darunter ausblenden (gezählt als `suppressed`) |
+| `--suppress FILE` | Unterdrückungsliste für geprüfte Fehlalarme (TOML, mehrfach angebbar) |
 | `--fail-on high` | Exit-Code 1, wenn ein Fund mindestens diesen Schweregrad hat |
 
 **Exit-Codes:** `0` keine Funde ≥ `--fail-on` · `1` Funde ≥ `--fail-on` · `2` Bedien- oder Laufzeitfehler · `3` ein Modul ist fehlgeschlagen. Damit eignet sich GrabSEC für Cron, CI und Ansible.
@@ -244,11 +248,39 @@ CRITICAL [dynamic] rootkit     LNX-RK-006  Listening port 31337 hidden from /pro
                   "location": "tcp 0.0.0.0:31337", "evidence": { "inode": "4711023" },
                   "recommendation": "…" } ],
   "summary": { "total": 1, "by_severity": { "critical": 1, "high": 0, "medium": 0, "low": 0, "info": 0 },
-               "by_analysis": { "dynamic": 1 }, "highest": "critical", "suppressed": 12 }
+               "by_analysis": { "dynamic": 1 }, "highest": "critical", "suppressed": 12,
+               "suppressed_by_list": 2 },
+  "suppressions": [ { "source": "suppress.toml#1", "rule": "SUID-003", "location": "/usr/lib/*/chrome-sandbox",
+                      "reason": "…", "state": "active", "matched": 2 } ]
 }
 ```
 
+`suppressions` fehlt, wenn keine Liste angegeben wurde. `state` ist `active` oder `expired`.
+
 `status.state` ist einer von `completed`, `partial` (lief, aber mit eingeschränkter Sicht; `detail` nennt den Grund), `skipped` oder `failed`.
+
+### Unterdrückungslisten
+
+Mit `--suppress FILE` blendet GrabSEC Funde aus, die du geprüft und als harmlos eingestuft hast. Ein Beispiel mit allen Feldern liegt in [`rules/suppress.example.toml`](rules/suppress.example.toml):
+
+```toml
+[[suppress]]
+rule     = "SUID-003"                    # Regel-ID oder Präfix wie "SUID-*"
+location = "/usr/lib/*/chrome-sandbox"   # optional, Glob: * beliebig, ? ein Zeichen
+module   = "suid"                        # optional
+reason   = "Chromium-Sandbox, Paket der Distribution"   # Pflicht
+expires  = 2027-06-30                    # optional, danach gilt der Eintrag nicht mehr
+```
+
+Weil ein Sicherheitswerkzeug nichts heimlich verschwinden lassen darf, gelten strenge Regeln:
+
+- Jeder Eintrag braucht eine Begründung. `rule = "*"` und zu kurze Präfixe werden abgelehnt.
+- Unbekannte Schlüssel sind ein Fehler (Exit-Code 2). So macht ein Tippfehler wie `loction` aus einem engen Eintrag keinen pauschalen.
+- **Critical-Funde** werden nur von Einträgen mit `location` ausgeblendet.
+- Der Report listet jeden Eintrag mit der Zahl der ausgeblendeten Funde (`suppressions` im JSON, `summary.suppressed_by_list`). Ungenutzte und abgelaufene Einträge erzeugen Warnungen.
+- Der Exit-Code berücksichtigt nur die verbleibenden Funde.
+
+Schütze die Datei wie eine Konfiguration mit Root-Rechten: Wer sie schreiben kann, kann Funde ausblenden. Der Report zeigt allerdings immer, *dass* und *wie viele* Funde ausgeblendet wurden.
 
 ### Rechte
 
