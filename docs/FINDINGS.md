@@ -11,7 +11,7 @@ Stabile `rule_id`s für Unterdrückungslisten, SIEM-Regeln und Dokumentation. Di
 | MAL-YARA-003 | persistence | stat | Regel-meta | YARA-Treffer im Ziel eines Autostart-Eintrags |
 | PROC-001 | processes | dyn | medium/high | Binary eines laufenden Prozesses gelöscht |
 | PROC-002 | processes | dyn | high | Prozess läuft aus memfd (fileless) |
-| PROC-003 | processes | dyn | high | Ausführung aus benutzerbeschreibbarem Temp-Ort |
+| PROC-003 | processes | dyn | low/medium/high | Ausführung aus Temp-Ort (high; medium bei gültiger Signatur) oder ProgramData (low; entfällt bei gültiger Signatur) |
 | PROC-004 | processes | dyn | high | Userspace-Prozess als Kernel-Thread getarnt (Linux) |
 | PROC-005 | processes | dyn | high | Windows-Systemprozessname aus falschem Pfad / Typosquatting |
 | PROC-006 | processes | dyn | Muster | verdächtige Kommandozeile |
@@ -26,6 +26,9 @@ Stabile `rule_id`s für Unterdrückungslisten, SIEM-Regeln und Dokumentation. Di
 | PERS-002 | persistence | stat | high | Bibliothek in `/etc/ld.so.preload` |
 | PERS-003 | persistence | stat | low | SSH-Key in `authorized_keys2` |
 | PERS-004 | persistence | stat | low | Autostart verweist auf fehlende Datei |
+| PERS-005 | persistence | stat | low/medium | Autostart-Ziel (PE) ohne Code-Signatur, medium in benutzerbeschreibbarem Verzeichnis (Windows) |
+| SIG-001 | processes, persistence | stat | high | Code-Signatur passt nicht zum Inhalt: Datei nach dem Signieren verändert (Windows) |
+| SIG-002 | processes, persistence | stat | medium/high | Signatur nicht vertrauenswürdig; high bei widerrufenem oder explizit misstrautem Zertifikat (Windows) |
 | INT-001 | integrity-baseline | stat | high | Inhalt geändert |
 | INT-002 | integrity-baseline | stat | medium/high | Rechte geändert (high bei neuem SUID/SGID) |
 | INT-003 | integrity-baseline | stat | medium | Besitzer geändert |

@@ -5,7 +5,11 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 ## [Unreleased]
 
 ### Neu
+- Windows: Signaturprüfung mit `WinVerifyTrust`, erst eingebettete Authenticode-Signatur, dann Systemkataloge. Strikt offline (keine Sperrlisten- oder URL-Abfragen). Neue Regeln SIG-001 (Signatur passt nicht zum Inhalt), SIG-002 (Zertifikat nicht vertrauenswürdig, high bei widerrufen) und PERS-005 (unsigniertes Autostart-Ziel). Prozessfunde enthalten die Signatur als Evidenz.
 - Integrationstest mit Userland-Rootkit-Simulation (`tests/simulation/`, Technik von libprocesshider) in einem Wegwerf-Container; läuft in der CI als Job `simulate-linux`.
+
+### Geändert
+- PROC-003: Prozesse mit gültiger Signatur in ProgramData werden nicht mehr gemeldet; aus Temp-Verzeichnissen gestartete signierte Prozesse sind medium statt high.
 
 ## [0.3.0] – 2026-12-16
 

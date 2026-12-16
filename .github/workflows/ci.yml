@@ -74,6 +74,11 @@ jobs:
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           & $b scan -f json -q -o report.json
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          $r = Get-Content report.json -Raw | ConvertFrom-Json
+          $r.modules | Format-Table id, duration_ms, findings, @{n='state';e={$_.status.state}} -AutoSize | Out-String -Width 200
+          $r.findings | Group-Object rule_id | Sort-Object Name | Format-Table Count, Name -AutoSize
+          $r.findings | Where-Object { $_.rule_id -like 'SIG-*' -or $_.rule_id -eq 'PERS-005' -or $_.rule_id -eq 'PROC-003' } |
+            ForEach-Object { "$($_.rule_id) $($_.severity) $($_.location) | $($_.evidence.signature)" }
           exit 0
       - uses: actions/upload-artifact@v5
         with:

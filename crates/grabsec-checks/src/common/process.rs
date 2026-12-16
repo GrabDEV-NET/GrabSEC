@@ -1,18 +1,19 @@
 //! `processes`: runtime inspection of running processes (dynamic), plus
 //! signature checks of their executables (static).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use grabsec_core::module::ModuleError;
 use grabsec_core::util::read_limited;
 use grabsec_core::{
-    AnalysisKind, Category, CheckModule, Finding, ModuleOutput, OsFamily, PrivilegeNeed, ProcessInfo, ScanContext,
-    Severity,
+    AnalysisKind, Category, CheckModule, FileSignature, Finding, ModuleOutput, OsFamily, PrivilegeNeed, ProcessInfo,
+    ScanContext, Severity,
 };
 
 use super::filescan::{hash_finding, yara_findings};
+use super::signing::signature_finding;
 use crate::patterns;
 use crate::resources::Resources;
 
@@ -175,6 +176,8 @@ impl CheckModule for Processes {
         let program_data = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
         let self_pid = std::process::id();
         let mut scanned_exes: HashSet<PathBuf> = HashSet::new();
+        // signature per executable path, verified once (Windows only)
+        let mut signatures: HashMap<PathBuf, Option<FileSignature>> = HashMap::new();
 
         for p in &procs.items {
             out.inspected += 1;
@@ -182,6 +185,13 @@ impl CheckModule for Processes {
                 continue;
             }
             let loc = format!("pid {} ({})", p.pid, p.name);
+            let sig: Option<FileSignature> = match &p.exe {
+                Some(exe) if !p.exe_deleted => {
+                    signatures.entry(exe.clone()).or_insert_with(|| ctx.platform.file_signature(exe)).clone()
+                }
+                _ => None,
+            };
+            let signed = sig.as_ref().is_some_and(FileSignature::is_valid);
             let base = |id: &str, sev: Severity, title: String| {
                 Finding::new(id, sev, AnalysisKind::Dynamic, Category::Malware, title)
                     .location(loc.clone())
@@ -190,6 +200,7 @@ impl CheckModule for Processes {
                     .evidence_opt("exe", p.exe.as_ref().map(|e| e.display().to_string()))
                     .evidence_opt("cmdline", p.cmdline.as_ref())
                     .evidence_opt("user", p.user.as_ref().or(p.uid.map(|u| u.to_string()).as_ref()))
+                    .evidence_opt("signature", sig.as_ref().map(FileSignature::summary))
             };
             let exe_str = p.exe.as_ref().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
 
@@ -224,7 +235,8 @@ impl CheckModule for Processes {
                 && win
                 && classify_program_data(exe, &program_data) != ProgramDataClass::Outside
             {
-                if classify_program_data(exe, &program_data) == ProgramDataClass::Other {
+                // validly signed vendor software in ProgramData is not worth a finding
+                if classify_program_data(exe, &program_data) == ProgramDataClass::Other && !signed {
                     out.push(
                         base("PROC-003", Severity::Low, "Process executes from ProgramData".into())
                             .reason(
@@ -238,12 +250,15 @@ impl CheckModule for Processes {
             } else if let Some(exe) = &p.exe
                 && is_under(exe, &writable, win)
             {
+                // signed installers and updaters unpack to temp: weaker signal
+                let sev = if signed { Severity::Medium } else { Severity::High };
                 out.push(
-                    base("PROC-003", Severity::High, "Process executes from a user-writable temporary location".into())
+                    base("PROC-003", sev, "Process executes from a user-writable temporary location".into())
                         .reason(
                             "Executables started from temp/world-writable directories are a classic sign of \
                              droppers, miners and post-exploitation tools. Installers and some updaters do \
-                             this legitimately for a short time.",
+                             this legitimately for a short time; a valid code signature (see evidence) makes \
+                             that more likely.",
                         )
                         .recommendation("Identify the parent process and how the file was created."),
                 );
@@ -293,6 +308,9 @@ impl CheckModule for Processes {
             {
                 let ctxs = format!("executable of running process {loc}");
                 if let Some(f) = hash_finding(&self.res, exe, Some(&ctxs)) {
+                    out.push(f);
+                }
+                if let Some(f) = sig.as_ref().and_then(|s| signature_finding(s, exe, &ctxs)) {
                     out.push(f);
                 }
                 if !self.res.rules.is_empty()

@@ -8,6 +8,7 @@ use grabsec_core::util::read_limited;
 use grabsec_core::{AnalysisKind, Category, CheckModule, Finding, ModuleOutput, PrivilegeNeed, ScanContext, Severity};
 
 use super::filescan::{hash_finding, yara_findings};
+use super::signing::{is_pe_path, signature_finding};
 use crate::patterns;
 use crate::resources::Resources;
 
@@ -120,6 +121,7 @@ impl CheckModule for Persistence {
         let entries = ctx.platform.persistence_entries()?;
         out.absorb_warnings(entries.complete, &entries.warnings);
         let mut checked_targets = std::collections::HashSet::new();
+        let writable = ctx.platform.user_writable_dirs();
 
         for e in &entries.items {
             out.inspected += 1;
@@ -184,6 +186,33 @@ impl CheckModule for Persistence {
                     let ctxs = format!("target of {} entry in {}", e.mechanism, e.location);
                     if let Some(f) = hash_finding(&self.res, &target, Some(&ctxs)) {
                         out.push(f);
+                    }
+                    if is_pe_path(&target)
+                        && let Some(sig) = ctx.platform.file_signature(&target)
+                    {
+                        if sig.state == grabsec_core::SignatureState::Unsigned {
+                            let in_writable = writable.iter().any(|d| {
+                                target.to_string_lossy().to_lowercase().starts_with(&d.to_string_lossy().to_lowercase())
+                            });
+                            out.push(
+                                base(
+                                    "PERS-005",
+                                    if in_writable { Severity::Medium } else { Severity::Low },
+                                    "Autostart target is not code-signed".into(),
+                                )
+                                .reason(format!(
+                                    "{} has neither an embedded Authenticode signature nor a catalog \
+                                     signature. Most commercial software and all Windows components are \
+                                     signed; unsigned autostart binaries are common for malware{}.",
+                                    target.display(),
+                                    if in_writable { " and this one lives in a user-writable directory" } else { "" }
+                                ))
+                                .evidence("signature", sig.summary())
+                                .recommendation("Identify the software and where the file came from."),
+                            );
+                        } else if let Some(f) = signature_finding(&sig, &target, &ctxs) {
+                            out.push(f);
+                        }
                     }
                     if !self.res.rules.is_empty()
                         && m.len() <= ctx.config.max_file_size

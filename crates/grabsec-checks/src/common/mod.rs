@@ -7,4 +7,5 @@ pub mod integrity;
 pub mod network;
 pub mod persistence;
 pub mod process;
+pub mod signing;
 pub mod yara_scan;

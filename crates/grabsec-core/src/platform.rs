@@ -11,7 +11,7 @@
 //! implementation returns what it could read and explains what it could not.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -156,6 +156,76 @@ pub struct PersistenceEntry {
     pub scope: Option<String>,
 }
 
+/// Verdict of a code-signature check (Authenticode on Windows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureState {
+    /// Signature present, intact and chaining to a trusted root.
+    Valid,
+    /// No signature, neither embedded nor in a system catalog.
+    Unsigned,
+    /// Signature present but broken: the file was modified after signing.
+    Invalid,
+    /// Signature intact, but the certificate is not trusted (untrusted root,
+    /// expired without timestamp, revoked or explicitly distrusted).
+    Untrusted,
+    /// The check itself failed (policy, I/O); no verdict.
+    Unknown,
+}
+
+impl SignatureState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SignatureState::Valid => "valid",
+            SignatureState::Unsigned => "unsigned",
+            SignatureState::Invalid => "invalid",
+            SignatureState::Untrusted => "untrusted",
+            SignatureState::Unknown => "unknown",
+        }
+    }
+}
+
+/// Code signature of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileSignature {
+    pub state: SignatureState,
+    /// Subject name of the signing certificate, if one was found.
+    pub signer: Option<String>,
+    /// True if the file is signed through a system catalog, not embedded.
+    pub catalog: bool,
+    /// Raw status of the OS check, e.g. `0x800B0100 TRUST_E_NOSIGNATURE`.
+    pub detail: String,
+}
+
+impl FileSignature {
+    pub fn is_valid(&self) -> bool {
+        self.state == SignatureState::Valid
+    }
+
+    /// Certificate revoked or explicitly distrusted: typical for stolen
+    /// code-signing keys. Only known from the local cache (checks are offline).
+    pub fn is_revoked(&self) -> bool {
+        self.detail.contains("REVOKED") || self.detail.contains("DISTRUST")
+    }
+
+    /// One-line summary for evidence fields.
+    pub fn summary(&self) -> String {
+        let mut s = self.state.as_str().to_string();
+        if self.catalog {
+            s.push_str(" (catalog)");
+        }
+        if let Some(signer) = &self.signer {
+            s.push_str(", signer: ");
+            s.push_str(signer);
+        }
+        if self.state != SignatureState::Valid {
+            s.push_str(", ");
+            s.push_str(&self.detail);
+        }
+        s
+    }
+}
+
 /// Result of a collection step that may be partial.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Collected<T> {
@@ -230,4 +300,12 @@ pub trait Platform: Send + Sync {
     /// Directories that are writable by unprivileged users. Executables
     /// running from here are suspicious.
     fn user_writable_dirs(&self) -> Vec<PathBuf>;
+
+    /// Code signature of an executable file, verified offline (no
+    /// revocation or URL retrieval). `None` where the platform has no
+    /// signature scheme the scanner checks (currently everything except
+    /// Windows) or the file cannot be opened.
+    fn file_signature(&self, _path: &Path) -> Option<FileSignature> {
+        None
+    }
 }

@@ -13,11 +13,12 @@ pub mod net;
 pub mod persistence;
 pub mod process;
 pub mod registry;
+pub mod trust;
 
 use std::collections::HashMap;
 use std::env;
 use std::mem;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use grabsec_core::platform::*;
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
@@ -259,5 +260,9 @@ impl Platform for WindowsPlatform {
             v.push(home.join("Downloads"));
         }
         v
+    }
+
+    fn file_signature(&self, path: &Path) -> Option<FileSignature> {
+        trust::verify_file(path)
     }
 }

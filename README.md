@@ -23,6 +23,7 @@ Rust kompiliert zu einem einzigen, statisch gelinkten Binary ohne Laufzeitumgebu
 | Hash-Abgleich (MD5/SHA-1/SHA-256) mit Bedrohungslisten | `hash-scan` | statisch | ✅ | ✅ | ✅ |
 | YARA-Regeln (eingebaute Pure-Rust-Engine, Teilmenge) | `yara-scan` | statisch | ✅ | ✅ | ✅ |
 | Persistenz: cron, systemd, rc, Shell-Init, `ld.so.preload`, udev, XDG, SSH-Keys / Run-Keys, Dienste, geplante Aufgaben, IFEO, Winlogon / rc.conf, rc.d, periodic | `persistence` | statisch | ✅ | ✅ | ✅ |
+| Authenticode- und Katalogsignaturen (WinVerifyTrust, offline) von laufenden Binaries und Autostart-Zielen | `processes`, `persistence` | statisch | – | ✅ | – |
 | Integrität gegen eigene Baseline (Inhalt, Rechte, Besitzer, SUID) | `integrity-baseline` | statisch | ✅ | ✅ | ✅ |
 | Integrität gegen Paket-Prüfsummen (dpkg) | `linux-pkg-integrity` | statisch | ✅ | – | – |
 | Prozesse: gelöschte/fileless Binaries, Ausführung aus Temp, Masquerading, verdächtige Kommandozeilen, Signaturprüfung laufender Binaries | `processes` | dynamisch | ✅ | ✅ | ✅¹ |
@@ -135,7 +136,7 @@ cargo build --release --target x86_64-pc-windows-msvc
 .\target\x86_64-pc-windows-msvc\release\grabsec.exe --version
 ```
 
-`.cargo/config.toml` setzt `+crt-static`. Das Binary braucht damit keine `vcruntime*.dll`, sondern nur die Windows-Systembibliotheken (kernel32, advapi32, iphlpapi), die jedes Windows mitbringt. Cross-Build von Linux aus: `rustup target add x86_64-pc-windows-gnu`, mingw-w64 installieren und `cargo build --release --target x86_64-pc-windows-gnu`.
+`.cargo/config.toml` setzt `+crt-static`. Das Binary braucht damit keine `vcruntime*.dll`, sondern nur die Windows-Systembibliotheken (kernel32, advapi32, iphlpapi, wintrust, crypt32), die jedes Windows mitbringt. Cross-Build von Linux aus: `rustup target add x86_64-pc-windows-gnu`, mingw-w64 installieren und `cargo build --release --target x86_64-pc-windows-gnu`.
 
 ### FreeBSD (und andere BSDs)
 

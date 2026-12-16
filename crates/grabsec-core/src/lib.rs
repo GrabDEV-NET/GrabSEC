@@ -34,8 +34,8 @@ pub use engine::{Engine, ModuleSelection};
 pub use finding::{AnalysisKind, Category, Finding, Severity};
 pub use module::{CheckModule, ModuleOutput, ModuleStatus, PrivilegeNeed};
 pub use platform::{
-    Collected, HostInfo, OsFamily, PersistenceEntry, Platform, PlatformError, PrivilegeInfo, PrivilegeLevel,
-    ProcessInfo, SocketInfo, SocketProto, SocketState,
+    Collected, FileSignature, HostInfo, OsFamily, PersistenceEntry, Platform, PlatformError, PrivilegeInfo,
+    PrivilegeLevel, ProcessInfo, SignatureState, SocketInfo, SocketProto, SocketState,
 };
 pub use report::{ModuleRun, Report, Summary};
 pub use suppress::{SuppressionList, SuppressionUse};

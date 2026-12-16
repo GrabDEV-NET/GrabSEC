@@ -6,7 +6,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use grabsec_core::platform::{SocketInfo, SocketProto, SocketState};
+use grabsec_core::platform::{SignatureState, SocketInfo, SocketProto, SocketState};
 
 // ---- registry values ------------------------------------------------------
 
@@ -339,6 +339,45 @@ pub fn is_write_exec(protect: u32) -> bool {
     matches!(base_protection(protect), 0x40 | 0x80)
 }
 
+// ---- WinVerifyTrust status codes ------------------------------------------
+
+/// Map a WinVerifyTrust result to a signature verdict and a readable name.
+pub fn classify_trust_status(code: i32) -> (SignatureState, &'static str) {
+    use SignatureState::*;
+    match code as u32 {
+        0 => (Valid, "ERROR_SUCCESS"),
+        0x800B_0100 => (Unsigned, "TRUST_E_NOSIGNATURE"),
+        0x800B_0003 => (Unsigned, "TRUST_E_SUBJECT_FORM_UNKNOWN"),
+        0x800B_0001 => (Unsigned, "TRUST_E_PROVIDER_UNKNOWN"),
+        0x8009_6010 => (Invalid, "TRUST_E_BAD_DIGEST"),
+        0x8009_6004 => (Invalid, "TRUST_E_CERT_SIGNATURE"),
+        0x8009_200D => (Invalid, "CRYPT_E_NO_MATCH"),
+        0x8009_6019 => (Invalid, "TRUST_E_BASIC_CONSTRAINTS"),
+        0x800B_0109 => (Untrusted, "CERT_E_UNTRUSTEDROOT"),
+        0x800B_010A => (Untrusted, "CERT_E_CHAINING"),
+        0x800B_0101 => (Untrusted, "CERT_E_EXPIRED"),
+        0x800B_010C => (Untrusted, "CERT_E_REVOKED"),
+        0x8009_2010 => (Untrusted, "CRYPT_E_REVOKED"),
+        0x800B_0111 => (Untrusted, "TRUST_E_EXPLICIT_DISTRUST"),
+        0x800B_0110 => (Untrusted, "CERT_E_WRONG_USAGE"),
+        0x800B_010D => (Untrusted, "CERT_E_UNTRUSTEDTESTROOT"),
+        0x800B_0112 => (Untrusted, "CERT_E_UNTRUSTEDCA"),
+        0x8009_2026 => (Unknown, "CRYPT_E_SECURITY_SETTINGS"),
+        0x800B_010B => (Unknown, "TRUST_E_FAIL"),
+        _ => (Unknown, "unexpected status"),
+    }
+}
+
+/// `0x800B0100 TRUST_E_NOSIGNATURE`
+pub fn trust_status_text(code: i32) -> String {
+    format!("0x{:08X} {}", code as u32, classify_trust_status(code).1)
+}
+
+/// Upper-case hex of a file hash: the member tag of catalog entries.
+pub fn catalog_member_tag(hash: &[u8]) -> String {
+    hash.iter().map(|b| format!("{b:02X}")).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,5 +492,16 @@ mod tests {
     fn service_start_names() {
         assert_eq!(service_start_name(2), "auto");
         assert_eq!(service_start_name(9), "unknown");
+    }
+
+    #[test]
+    fn trust_status_mapping() {
+        assert_eq!(classify_trust_status(0).0, SignatureState::Valid);
+        assert_eq!(classify_trust_status(0x800B_0100_u32 as i32).0, SignatureState::Unsigned);
+        assert_eq!(classify_trust_status(0x8009_6010_u32 as i32).0, SignatureState::Invalid);
+        assert_eq!(classify_trust_status(0x800B_0109_u32 as i32).0, SignatureState::Untrusted);
+        assert_eq!(classify_trust_status(0x1234).0, SignatureState::Unknown);
+        assert_eq!(trust_status_text(0x800B_0100_u32 as i32), "0x800B0100 TRUST_E_NOSIGNATURE");
+        assert_eq!(catalog_member_tag(&[0x0a, 0xff, 0x10]), "0AFF10");
     }
 }
