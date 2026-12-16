@@ -160,6 +160,13 @@ cargo check --target x86_64-pc-windows-gnu # Windows-Code typprüfen (ohne Linke
 cargo check --target x86_64-unknown-freebsd
 ```
 
+Rootkit-Simulation (Userland, Technik von libprocesshider): `tests/simulation/` enthält eine kleine `readdir`-Hook-Bibliothek und ein Szenario, das sie über `/etc/ld.so.preload` systemweit aktiviert und prüft, dass GrabSEC den vor `ps` versteckten Prozess (LNX-RK-002), den Preload-Eintrag (PERS-002) und eine `LD_PRELOAD`-Umgebung (LNX-RK-010) meldet. Ein Kontrolllauf vorher muss sauber sein. Das Szenario läuft nur in einem Wegwerf-Container und verweigert sonst den Start:
+
+```sh
+cargo build --release --target x86_64-unknown-linux-musl
+tests/simulation/run-in-docker.sh target/x86_64-unknown-linux-musl/release/grabsec
+```
+
 ## Nutzung
 
 ```sh

@@ -13,7 +13,7 @@ Stand: v0.3.0. Die Reihenfolge der Phasen spiegelt das Verhältnis von Nutzen zu
 ## v0.2 – Robustheit und Verifikation
 
 - [x] **Laufzeittests auf echten Windows- und FreeBSD-Systemen** in der CI (Windows-Runner, FreeBSD-VM) statt nur Typprüfung (v0.1.1)
-- [ ] Testkorpus mit Rootkit-Simulationen in Wegwerf-VMs (Diamorphine, Reptile, libprocesshider) als Integrationstests
+- [ ] Testkorpus mit Rootkit-Simulationen in Wegwerf-VMs als Integrationstests: Userland (libprocesshider-Technik) erledigt und in der CI; Kernel-Rootkits (Diamorphine, Reptile) offen
 - [x] Unterdrückungsliste (`--suppress FILE`: rule + location/module, Begründung, Ablaufdatum) für bekannte Fehlalarme
 - [x] Konfigurationsdatei (`grabsec.toml`) für Pfade, Schwellen und Allowlists
 - [x] parallele Ausführung unabhängiger Module (`std::thread::scope`) und parallele Dateiscans

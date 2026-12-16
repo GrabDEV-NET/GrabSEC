@@ -45,6 +45,20 @@ jobs:
           name: grabsec-x86_64-linux-musl
           path: target/x86_64-unknown-linux-musl/release/grabsec
 
+  simulate-linux:
+    # Userland rootkit simulation (libprocesshider technique) inside a
+    # throwaway container: /etc/ld.so.preload never touches the runner.
+    needs: test-linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: grabsec-x86_64-linux-musl
+          path: bin
+      - run: chmod +x bin/grabsec
+      - run: tests/simulation/run-in-docker.sh bin/grabsec
+
   test-windows:
     runs-on: windows-latest
     steps:
