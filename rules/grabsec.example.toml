@@ -1,0 +1,51 @@
+# GrabSEC configuration – example
+#
+# Loaded automatically from the platform location if it exists:
+#   Linux:    /etc/grabsec/grabsec.toml
+#   FreeBSD:  /usr/local/etc/grabsec/grabsec.toml
+#   Windows:  %ProgramData%\GrabSEC\grabsec.toml
+# or explicitly with `grabsec scan --config FILE`; `--no-config` skips it.
+#
+# Command-line options take precedence. Lists of data (rules, hashes, ioc-ips,
+# suppress) are combined with the command line; modules, exclude and paths
+# are replaced when given on the command line. Relative paths are relative
+# to this file. Unknown keys are an error.
+#
+# Protect this file like any root-owned configuration: whoever can write it
+# can hide findings. GrabSEC warns if it is writable by group or others, and
+# the report names the configuration file that was used.
+
+[scan]
+# Extra paths for signature scans (default: platform hot spots)
+# paths = ["/srv/www", "/opt"]
+
+# Module selection (ids from `grabsec modules`)
+# modules = ["yara-scan", "hash-scan"]
+exclude = []
+
+# Signatures and IOC lists (file or directory)
+# rules   = ["rules.d"]
+# hashes  = ["/var/lib/grabsec/malwarebazaar_sha256.txt"]
+# ioc-ips = ["/var/lib/grabsec/c2-ips.txt"]
+# no-builtin = false
+
+# Integrity baseline (keep it off-host or read-only)
+# baseline = "/mnt/usb/host1-baseline.json"
+
+# Limits and thresholds
+max-file-size = "32M"     # or a number of bytes
+max-depth = 8
+min-severity = "low"      # info, low, medium, high, critical
+fail-on = "high"          # exit code 1 at or above this severity
+deep = false
+
+# Additional suppression list files
+# suppress = ["suppress.toml"]
+
+# Inline suppressions (allowlist), same format as --suppress files.
+# Every entry needs a reason; critical findings need a location.
+#
+# [[suppress]]
+# rule = "SSH-003"
+# reason = "Password login required by the hosting provider"
+# expires = 2027-06-30

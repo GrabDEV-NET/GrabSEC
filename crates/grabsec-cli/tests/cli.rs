@@ -236,3 +236,50 @@ fn suppression_list_hides_reviewed_finding() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("loction"));
 }
+
+/// grabsec.toml: relative paths, settings and inline suppressions end to end.
+#[test]
+fn config_file_drives_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let sample = data.join("sample.bin");
+    std::fs::write(&sample, b"grabsec config test sample").unwrap();
+    let out = grabsec().arg("hash").arg(&sample).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let sha = text.lines().find_map(|l| l.trim().strip_prefix("sha256")).unwrap().trim().to_string();
+    std::fs::write(dir.path().join("bad.txt"), format!("{sha};Test.Sample\n")).unwrap();
+    let cfg = dir.path().join("grabsec.toml");
+    let base = "[scan]\nmodules = [\"hash-scan\"]\nno-builtin = true\nhashes = [\"bad.txt\"]\npaths = [\"data\"]\n";
+    std::fs::write(&cfg, base).unwrap();
+
+    let run = |extra: &[&str]| {
+        let out = grabsec().args(["scan", "-f", "json", "-q", "--config"]).arg(&cfg).args(extra).output().unwrap();
+        let r: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("stderr: {}", String::from_utf8_lossy(&out.stderr)));
+        (out.status.code(), r)
+    };
+
+    // relative paths resolved against the config file: the sample is found
+    let (code, r) = run(&[]);
+    assert_eq!(code, Some(1));
+    assert_eq!(r["findings"][0]["rule_id"], "MAL-HASH-001");
+    assert!(r["config_file"].as_str().unwrap().ends_with("grabsec.toml"));
+
+    // command line wins over the file
+    let (code, _) = run(&["--fail-on", "critical", "-m", "processes"]);
+    assert_eq!(code, Some(0));
+
+    // inline suppression with location hides the critical finding
+    std::fs::write(
+        &cfg,
+        format!(
+            "{base}\n[[suppress]]\nrule = \"MAL-HASH-001\"\nlocation = '{}*'\nreason = \"lab sample\"\n",
+            data.display()
+        ),
+    )
+    .unwrap();
+    let (code, r) = run(&[]);
+    assert_eq!(code, Some(0));
+    assert_eq!(r["summary"]["suppressed_by_list"], 1);
+}

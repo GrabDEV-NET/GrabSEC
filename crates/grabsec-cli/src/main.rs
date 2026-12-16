@@ -16,6 +16,9 @@ use grabsec_core::{Engine, ModuleSelection, ModuleStatus, ScanConfig, ScanContex
 use grabsec_signatures::hashing::{Wanted, hash_file};
 use grabsec_signatures::yara::RuleSet;
 
+mod config;
+use config::{Config, Settings};
+
 const ABOUT: &str = "GrabSEC – read-only host security scanner.\n\n\
 Combines static analysis (hashes, YARA rules, configuration, integrity) with dynamic \
 analysis (processes, memory, sockets, cross-view rootkit checks). It never deletes or \
@@ -31,7 +34,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Scan this host (default modules unless --modules is given).
-    Scan(ScanArgs),
+    Scan(Box<ScanArgs>),
     /// List available modules on this platform.
     Modules,
     /// Integrity baselines.
@@ -105,24 +108,31 @@ struct ScanArgs {
     /// Enable expensive checks (full PID range, process memory YARA scan).
     #[arg(long)]
     deep: bool,
-    /// Skip files larger than this (e.g. 32M, 1G).
-    #[arg(long, default_value = "32M", value_parser = parse_size)]
-    max_file_size: u64,
-    /// Maximum directory recursion depth.
-    #[arg(long, default_value_t = 8)]
-    max_depth: usize,
+    /// Skip files larger than this (e.g. 32M, 1G) [default: 32M].
+    #[arg(long, value_parser = parse_size)]
+    max_file_size: Option<u64>,
+    /// Maximum directory recursion depth [default: 8].
+    #[arg(long)]
+    max_depth: Option<usize>,
     /// Output format.
     #[arg(short, long, value_enum, default_value_t = Format::Text)]
     format: Format,
     /// Write the report to a file instead of stdout.
     #[arg(short, long)]
     output: Option<PathBuf>,
-    /// Hide findings below this severity (info, low, medium, high, critical).
-    #[arg(long, default_value = "low")]
-    min_severity: Severity,
-    /// Exit with code 1 if a finding at or above this severity exists.
-    #[arg(long, default_value = "high")]
-    fail_on: Severity,
+    /// Hide findings below this severity (info, low, medium, high, critical) [default: low].
+    #[arg(long)]
+    min_severity: Option<Severity>,
+    /// Exit with code 1 if a finding at or above this severity exists [default: high].
+    #[arg(long)]
+    fail_on: Option<Severity>,
+    /// Configuration file (default: loaded from the platform location if present,
+    /// e.g. /etc/grabsec/grabsec.toml). Command-line options take precedence.
+    #[arg(long, value_name = "FILE", conflicts_with = "no_config")]
+    config: Option<PathBuf>,
+    /// Do not load the default configuration file.
+    #[arg(long)]
+    no_config: bool,
     /// Disable ANSI colours.
     #[arg(long)]
     no_color: bool,
@@ -147,7 +157,7 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<u8> {
     match cli.command {
-        Command::Scan(a) => scan(a),
+        Command::Scan(a) => scan(*a),
         Command::Modules => {
             let res = Arc::new(Resources::builtin());
             let platform = grabsec_platform::current();
@@ -233,17 +243,22 @@ fn run(cli: Cli) -> Result<u8> {
 }
 
 fn scan(a: ScanArgs) -> Result<u8> {
-    // Load suppression lists first: a broken list must stop the scan instead
-    // of silently showing (or hiding) findings.
-    let mut suppressions = SuppressionList::default();
-    for p in &a.suppress {
+    // Configuration and suppression lists first: a broken file must stop
+    // the scan instead of silently showing (or hiding) findings.
+    let cfg = Config::discover(a.config.as_deref(), a.no_config)?;
+    for w in &cfg.warnings {
+        eprintln!("warning: {w}");
+    }
+    let s: Settings = config::merge(&a, &cfg)?;
+    let mut suppressions = cfg.suppressions.clone();
+    for p in &s.suppress {
         suppressions.merge(SuppressionList::load(p)?);
     }
     let res = Resources::load(&ResourceOptions {
-        hash_paths: a.hashes.clone(),
-        rule_paths: a.rules.clone(),
-        ioc_ip_paths: a.ioc_ips.clone(),
-        no_builtin: a.no_builtin,
+        hash_paths: s.hashes.clone(),
+        rule_paths: s.rules.clone(),
+        ioc_ip_paths: s.ioc_ips.clone(),
+        no_builtin: s.no_builtin,
     });
     let show_progress = !a.quiet && std::io::stderr().is_terminal();
     for w in &res.warnings {
@@ -252,11 +267,11 @@ fn scan(a: ScanArgs) -> Result<u8> {
     let res = Arc::new(res);
 
     let engine = Engine::new(all_modules(res.clone()));
-    let unknown: Vec<&str> = engine.unknown_ids(&a.modules).into_iter().chain(engine.unknown_ids(&a.exclude)).collect();
+    let unknown: Vec<&str> = engine.unknown_ids(&s.modules).into_iter().chain(engine.unknown_ids(&s.exclude)).collect();
     if !unknown.is_empty() {
         bail!("unknown module id(s): {} (see `grabsec modules`)", unknown.join(", "));
     }
-    for p in &a.paths {
+    for p in &s.paths {
         if !p.exists() {
             bail!("scan path does not exist: {}", p.display());
         }
@@ -264,18 +279,18 @@ fn scan(a: ScanArgs) -> Result<u8> {
 
     let platform = grabsec_platform::current();
     let config = ScanConfig {
-        scan_paths: a.paths.clone(),
-        max_file_size: a.max_file_size,
-        max_depth: a.max_depth,
-        baseline: a.baseline.clone(),
-        deep: a.deep,
+        scan_paths: s.paths.clone(),
+        max_file_size: s.max_file_size,
+        max_depth: s.max_depth,
+        baseline: s.baseline.clone(),
+        deep: s.deep,
         ..ScanConfig::default()
     };
     let ctx = ScanContext::new(platform.as_ref(), &config);
     if !ctx.is_elevated() && !a.quiet {
         eprintln!("note: running without root/Administrator – results will be partial.");
     }
-    let sel = ModuleSelection { include: a.modules.clone(), exclude: a.exclude.clone(), deep: a.deep };
+    let sel = ModuleSelection { include: s.modules.clone(), exclude: s.exclude.clone(), deep: s.deep };
 
     let mut report = engine.run(&ctx, &sel, |ev| {
         if !show_progress {
@@ -300,14 +315,15 @@ fn scan(a: ScanArgs) -> Result<u8> {
         eprint!("\r\x1b[2K");
     }
 
-    if !a.suppress.is_empty() {
+    report.config_file = cfg.path.as_ref().map(|p| p.display().to_string());
+    if !suppressions.is_empty() {
         for w in report.apply_suppressions(&suppressions, &grabsec_core::util::today_utc()) {
             if !a.quiet {
                 eprintln!("warning: {w}");
             }
         }
     }
-    report.apply_min_severity(a.min_severity);
+    report.apply_min_severity(s.min_severity);
     let to_terminal = a.output.is_none() && std::io::stdout().is_terminal();
     let rendered = match a.format {
         Format::Json => render_json(&report),
@@ -333,5 +349,5 @@ fn scan(a: ScanArgs) -> Result<u8> {
             }
         }
     }
-    Ok(report.exit_code(a.fail_on) as u8)
+    Ok(report.exit_code(s.fail_on) as u8)
 }

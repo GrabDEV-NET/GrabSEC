@@ -15,7 +15,7 @@ Stand: v0.2.0. Die Reihenfolge der Phasen spiegelt das Verhältnis von Nutzen zu
 - [x] **Laufzeittests auf echten Windows- und FreeBSD-Systemen** in der CI (Windows-Runner, FreeBSD-VM) statt nur Typprüfung (v0.1.1)
 - [ ] Testkorpus mit Rootkit-Simulationen in Wegwerf-VMs (Diamorphine, Reptile, libprocesshider) als Integrationstests
 - [x] Unterdrückungsliste (`--suppress FILE`: rule + location/module, Begründung, Ablaufdatum) für bekannte Fehlalarme
-- [ ] Konfigurationsdatei (`grabsec.toml`) für Pfade, Schwellen und Allowlists
+- [x] Konfigurationsdatei (`grabsec.toml`) für Pfade, Schwellen und Allowlists
 - [ ] parallele Ausführung unabhängiger Module (`std::thread::scope`) und parallele Dateiscans
 - [ ] Ressourcengrenzen: CPU-Nice/IO-Priorität, globales Zeitbudget
 

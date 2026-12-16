@@ -212,8 +212,10 @@ dependencies = [
  "grabsec-core",
  "grabsec-platform",
  "grabsec-signatures",
+ "serde",
  "serde_json",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

@@ -22,7 +22,9 @@ grabsec-checks.workspace = true
 grabsec-core.workspace = true
 grabsec-platform.workspace = true
 grabsec-signatures.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

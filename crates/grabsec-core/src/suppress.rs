@@ -43,24 +43,26 @@ pub enum SuppressError {
 #[serde(deny_unknown_fields)]
 struct RawFile {
     #[serde(default)]
-    suppress: Vec<RawEntry>,
+    suppress: Vec<EntrySpec>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
-enum DateLike {
+pub enum DateLike {
     Date(toml::value::Datetime),
     Text(String),
 }
 
-#[derive(Debug, Deserialize)]
+/// An entry as written in a file, before validation. Public so that other
+/// files (e.g. `grabsec.toml`) can embed `[[suppress]]` tables.
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawEntry {
-    rule: String,
-    location: Option<String>,
-    module: Option<String>,
-    reason: String,
-    expires: Option<DateLike>,
+pub struct EntrySpec {
+    pub rule: String,
+    pub location: Option<String>,
+    pub module: Option<String>,
+    pub reason: String,
+    pub expires: Option<DateLike>,
 }
 
 /// One validated suppression entry.
@@ -126,8 +128,13 @@ impl SuppressionList {
     pub fn parse(text: &str, source_name: &str) -> Result<Self, SuppressError> {
         let raw: RawFile = toml::from_str(text)
             .map_err(|e| SuppressError::Parse { source_name: source_name.into(), message: e.to_string() })?;
-        let mut entries = Vec::with_capacity(raw.suppress.len());
-        for (i, r) in raw.suppress.into_iter().enumerate() {
+        Self::from_specs(raw.suppress, source_name)
+    }
+
+    /// Validate entries that were deserialized elsewhere.
+    pub fn from_specs(specs: Vec<EntrySpec>, source_name: &str) -> Result<Self, SuppressError> {
+        let mut entries = Vec::with_capacity(specs.len());
+        for (i, r) in specs.into_iter().enumerate() {
             let index = i + 1;
             let invalid = |message: String| SuppressError::Invalid { source_name: source_name.into(), index, message };
             let rule = r.rule.trim().to_string();

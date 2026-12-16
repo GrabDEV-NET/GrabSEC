@@ -182,6 +182,9 @@ sudo grabsec scan -m yara-scan,hash-scan -p /var/www -p /opt
 # Teure Prüfungen: kompletter PID-Bereich, YARA über Prozessspeicher
 sudo grabsec scan --deep
 
+# Einstellungen aus einer Konfigurationsdatei (siehe unten)
+sudo grabsec scan --config /etc/grabsec/grabsec.toml
+
 # Geprüfte Fehlalarme ausblenden (Unterdrückungsliste, siehe unten)
 sudo grabsec scan --suppress /etc/grabsec/suppress.toml
 
@@ -208,6 +211,7 @@ Wichtige Optionen von `grabsec scan`:
 | `-f, --format text\|json`, `-o, --output FILE` | Ausgabeformat und Zieldatei |
 | `--min-severity low` | Funde darunter ausblenden (gezählt als `suppressed`) |
 | `--suppress FILE` | Unterdrückungsliste für geprüfte Fehlalarme (TOML, mehrfach angebbar) |
+| `--config FILE` / `--no-config` | Konfigurationsdatei laden bzw. die Standarddatei ignorieren |
 | `--fail-on high` | Exit-Code 1, wenn ein Fund mindestens diesen Schweregrad hat |
 
 **Exit-Codes:** `0` keine Funde ≥ `--fail-on` · `1` Funde ≥ `--fail-on` · `2` Bedien- oder Laufzeitfehler · `3` ein Modul ist fehlgeschlagen. Damit eignet sich GrabSEC für Cron, CI und Ansible.
@@ -240,6 +244,7 @@ CRITICAL [dynamic] rootkit     LNX-RK-006  Listening port 31337 hidden from /pro
   "started_at": "2026-12-14T17:05:12Z", "duration_ms": 2741,
   "host": { "hostname": "web01", "os_family": "linux", "os": "linux", "arch": "x86_64", "kernel": "…" },
   "privileges": { "level": "elevated", "user": "root", "detail": null },
+  "config_file": "/etc/grabsec/grabsec.toml",
   "modules": [ { "id": "linux-rootkit", "category": "rootkit", "analysis": "dynamic",
                  "status": { "state": "partial", "detail": "…" },
                  "duration_ms": 120, "findings": 1, "inspected": 68074 } ],
@@ -255,9 +260,38 @@ CRITICAL [dynamic] rootkit     LNX-RK-006  Listening port 31337 hidden from /pro
 }
 ```
 
-`suppressions` fehlt, wenn keine Liste angegeben wurde. `state` ist `active` oder `expired`.
+`config_file` fehlt ohne Konfigurationsdatei, `suppressions` ohne Unterdrückungsliste. `state` ist `active` oder `expired`.
 
 `status.state` ist einer von `completed`, `partial` (lief, aber mit eingeschränkter Sicht; `detail` nennt den Grund), `skipped` oder `failed`.
+
+### Konfigurationsdatei
+
+Alle Optionen von `grabsec scan` lassen sich in einer TOML-Datei festlegen, praktisch für Cron und Ansible. GrabSEC lädt sie automatisch vom Standardort, falls vorhanden:
+
+| Plattform | Standardort |
+|---|---|
+| Linux | `/etc/grabsec/grabsec.toml` |
+| FreeBSD und andere BSDs | `/usr/local/etc/grabsec/grabsec.toml` |
+| Windows | `%ProgramData%\GrabSEC\grabsec.toml` |
+
+Eine andere Datei gibst du mit `--config FILE` an; `--no-config` ignoriert die Standarddatei. Ein vollständiges Beispiel liegt in [`rules/grabsec.example.toml`](rules/grabsec.example.toml):
+
+```toml
+[scan]
+paths = ["/srv/www", "/opt"]
+exclude = ["linux-pkg-integrity"]
+max-file-size = "64M"
+fail-on = "medium"
+suppress = ["suppress.toml"]     # relativ zur Konfigurationsdatei
+
+[[suppress]]                     # Allowlist direkt in der Datei
+rule = "SSH-003"
+reason = "Passwort-Login vom Hoster vorgeschrieben"
+```
+
+- Die Schlüssel heißen wie die CLI-Optionen. Unbekannte Schlüssel sind ein Fehler.
+- Die Kommandozeile hat Vorrang. Datenlisten (`rules`, `hashes`, `ioc-ips`, `suppress`) werden zusammengeführt; `modules`, `exclude` und `paths` ersetzt die Kommandozeile.
+- Der Report nennt die benutzte Datei (`config_file` im JSON). Auf Unix warnt GrabSEC, wenn sie für Gruppe oder andere schreibbar ist.
 
 ### Unterdrückungslisten
 

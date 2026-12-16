@@ -60,6 +60,9 @@ pub fn render_console(report: &Report, color: bool) -> String {
         "Started {} · {} ms · running as {} ({})",
         report.started_at, report.duration_ms, report.privileges.user, priv_label
     );
+    if let Some(c) = &report.config_file {
+        let _ = writeln!(o, "Config  {c}");
+    }
     if report.privileges.level == PrivilegeLevel::Unprivileged {
         let _ = writeln!(
             o,

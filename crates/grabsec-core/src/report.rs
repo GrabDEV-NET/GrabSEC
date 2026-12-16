@@ -59,6 +59,9 @@ pub struct Report {
     pub duration_ms: u64,
     pub host: HostInfo,
     pub privileges: PrivilegeInfo,
+    /// Configuration file used for this scan, if any.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub config_file: Option<String>,
     pub modules: Vec<ModuleRun>,
     pub findings: Vec<Finding>,
     pub summary: Summary,
@@ -86,6 +89,7 @@ impl Report {
             duration_ms: duration.as_millis() as u64,
             host,
             privileges,
+            config_file: None,
             modules,
             findings,
             summary,

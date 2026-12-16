@@ -49,7 +49,7 @@ Ein Rootkit muss jede Sicht fälschen, über die sich ein Objekt beobachten läs
 
 ## Datenfluss eines Scans
 
-1. Die CLI lädt `Resources` (eingebettete Regeln aus `rules/` plus `--rules/--hashes/--ioc-ips`). Ladeprobleme gibt sie als Warnungen aus.
+1. Die CLI lädt die Konfigurationsdatei (`grabsec-cli/src/config.rs`) und führt sie mit den Kommandozeilenoptionen zusammen (Kommandozeile hat Vorrang). Danach lädt sie `Resources` (eingebettete Regeln aus `rules/` plus `--rules/--hashes/--ioc-ips`). Ladeprobleme gibt sie als Warnungen aus.
 2. `ScanContext` bündelt Plattform, Konfiguration und Rechte.
 3. Die Engine führt die ausgewählten Module nacheinander aus und meldet Fortschritt per Callback.
 4. Der `Report` sortiert die Funde nach Schweregrad und berechnet die Zusammenfassung. Danach wendet die CLI die Unterdrückungslisten an (`suppress.rs`, `--suppress`) und filtert zuletzt nach `--min-severity`; beide Schritte zählen, was sie ausblenden.
