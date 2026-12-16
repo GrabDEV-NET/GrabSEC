@@ -1,6 +1,6 @@
 # Roadmap
 
-Stand: v0.2.0. Die Reihenfolge der Phasen spiegelt das Verhältnis von Nutzen zu Aufwand wider.
+Stand: v0.3.0. Die Reihenfolge der Phasen spiegelt das Verhältnis von Nutzen zu Aufwand wider.
 
 ## v0.1 – MVP (erledigt)
 
