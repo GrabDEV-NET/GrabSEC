@@ -2,7 +2,7 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
-## [Unreleased]
+## [0.3.0] – 2026-12-16
 
 ### Neu
 - Konfigurationsdatei `grabsec.toml` mit allen Optionen von `grabsec scan` und `[[suppress]]`-Einträgen als Allowlist. Wird vom Plattform-Standardort geladen (`/etc/grabsec/`, `/usr/local/etc/grabsec/`, `%ProgramData%\GrabSEC\`) oder mit `--config FILE`; `--no-config` schaltet das ab. Die Kommandozeile hat Vorrang. Relative Pfade gelten relativ zur Datei, unbekannte Schlüssel sind ein Fehler. Auf Unix gibt es eine Warnung, wenn die Datei für Gruppe oder andere schreibbar ist. Beispiel: `rules/grabsec.example.toml`.
@@ -48,7 +48,7 @@ Erste Version mit fertigen Binaries. Zum ersten Mal echt auf Windows und FreeBSD
 
 Erste Version (MVP): Workspace mit Kern, Signaturen, Plattformschicht, Prüfmodulen und CLI; statische und dynamische Analyse für Linux, Windows und BSD.
 
-[Unreleased]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.2.0...HEAD
+[0.3.0]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.1.0...v0.1.1
