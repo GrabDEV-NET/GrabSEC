@@ -43,6 +43,9 @@ impl CheckModule for PkgIntegrity {
     fn id(&self) -> &'static str {
         "linux-pkg-integrity"
     }
+    fn is_expensive(&self) -> bool {
+        true
+    }
     fn description(&self) -> &'static str {
         "Verify system binaries and PAM modules against dpkg checksums (detects trojanised binaries)"
     }

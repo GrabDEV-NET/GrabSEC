@@ -39,6 +39,11 @@ min-severity = "low"      # info, low, medium, high, critical
 fail-on = "high"          # exit code 1 at or above this severity
 deep = false
 
+# Load and run time
+# jobs = 4                # worker threads (default: CPU cores, at most 4)
+low-priority = false      # nice 10 / idle I/O (Linux), background mode (Windows)
+# time-budget = "30m"     # quick checks run first; file scans stop early
+
 # Additional suppression list files
 # suppress = ["suppress.toml"]
 

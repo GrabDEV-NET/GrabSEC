@@ -131,6 +131,9 @@ impl CheckModule for IntegrityBaseline {
     fn id(&self) -> &'static str {
         "integrity-baseline"
     }
+    fn is_expensive(&self) -> bool {
+        true
+    }
     fn description(&self) -> &'static str {
         "Compare critical system files with a previously created baseline (--baseline)"
     }

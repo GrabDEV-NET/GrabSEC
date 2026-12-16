@@ -16,8 +16,8 @@ Stand: v0.2.0. Die Reihenfolge der Phasen spiegelt das Verhältnis von Nutzen zu
 - [ ] Testkorpus mit Rootkit-Simulationen in Wegwerf-VMs (Diamorphine, Reptile, libprocesshider) als Integrationstests
 - [x] Unterdrückungsliste (`--suppress FILE`: rule + location/module, Begründung, Ablaufdatum) für bekannte Fehlalarme
 - [x] Konfigurationsdatei (`grabsec.toml`) für Pfade, Schwellen und Allowlists
-- [ ] parallele Ausführung unabhängiger Module (`std::thread::scope`) und parallele Dateiscans
-- [ ] Ressourcengrenzen: CPU-Nice/IO-Priorität, globales Zeitbudget
+- [x] parallele Ausführung unabhängiger Module (`std::thread::scope`) und parallele Dateiscans
+- [x] Ressourcengrenzen: CPU-Nice/IO-Priorität, globales Zeitbudget
 
 ## v0.3 – Breitere Abdeckung
 

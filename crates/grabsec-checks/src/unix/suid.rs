@@ -300,6 +300,9 @@ impl CheckModule for Suid {
     fn id(&self) -> &'static str {
         "suid"
     }
+    fn is_expensive(&self) -> bool {
+        true
+    }
     fn description(&self) -> &'static str {
         "SUID/SGID binaries (unknown, GTFOBins-dangerous, in temp/home) and dangerous Linux file capabilities"
     }

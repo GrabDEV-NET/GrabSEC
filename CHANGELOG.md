@@ -7,6 +7,13 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 ### Neu
 - Konfigurationsdatei `grabsec.toml` mit allen Optionen von `grabsec scan` und `[[suppress]]`-Einträgen als Allowlist. Wird vom Plattform-Standardort geladen (`/etc/grabsec/`, `/usr/local/etc/grabsec/`, `%ProgramData%\GrabSEC\`) oder mit `--config FILE`; `--no-config` schaltet das ab. Die Kommandozeile hat Vorrang. Relative Pfade gelten relativ zur Datei, unbekannte Schlüssel sind ein Fehler. Auf Unix gibt es eine Warnung, wenn die Datei für Gruppe oder andere schreibbar ist. Beispiel: `rules/grabsec.example.toml`.
 - JSON-Report: neues Feld `config_file` (nur additiv).
+- Parallele Ausführung: Module laufen auf mehreren Threads (`-j/--jobs`, Standard: CPU-Kerne, höchstens 4), Hash- und YARA-Scans verteilen die Dateien auf Worker. Gleiche Ergebnisse wie sequenziell; auf einem Testsystem 2,4-mal schneller.
+- `--low-priority`: senkt die eigene CPU- und I/O-Priorität (Linux: nice 10 und I/O-Klasse idle, FreeBSD: nice 10, Windows: Hintergrundmodus).
+- `--time-budget DAUER`: Zeitbudget für den Scan. Schnelle Prüfungen laufen zuerst, teure Dateisystem-Durchläufe zuletzt; nicht gestartete Module werden übersprungen, Datei- und Speicherscans brechen ab. Beides steht im Report.
+- Konfigurationsschlüssel `jobs`, `low-priority`, `time-budget`.
+
+### Behoben
+- FreeBSD: Die `ps`-Cross-View (`BSD-RK-002`) schließt jetzt Hilfsprozesse von GrabSEC selbst aus, die bei paralleler Ausführung entstehen können.
 
 ## [0.2.0] – 2026-12-16
 

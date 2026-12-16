@@ -95,11 +95,17 @@ impl CheckModule for WindowsMemory {
         &[OsFamily::Windows]
     }
 
-    fn run(&self, _ctx: &ScanContext<'_>) -> Result<ModuleOutput, ModuleError> {
+    fn run(&self, ctx: &ScanContext<'_>) -> Result<ModuleOutput, ModuleError> {
         let mut out = ModuleOutput::new();
         let mut denied = 0usize;
         let me = std::process::id();
-        for p in snapshot()? {
+        let procs = snapshot()?;
+        let total = procs.len();
+        for (n, p) in procs.into_iter().enumerate() {
+            if ctx.time_up() {
+                out.limit(format!("time budget exhausted: stopped after {n} of {total} processes"));
+                break;
+            }
             if p.pid <= 4 || p.pid == me {
                 continue;
             }

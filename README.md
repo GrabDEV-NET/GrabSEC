@@ -212,6 +212,9 @@ Wichtige Optionen von `grabsec scan`:
 | `--min-severity low` | Funde darunter ausblenden (gezählt als `suppressed`) |
 | `--suppress FILE` | Unterdrückungsliste für geprüfte Fehlalarme (TOML, mehrfach angebbar) |
 | `--config FILE` / `--no-config` | Konfigurationsdatei laden bzw. die Standarddatei ignorieren |
+| `-j, --jobs N` | Worker-Threads für Module und Dateiscans (Standard: CPU-Kerne, höchstens 4; `-j 1` = sequenziell) |
+| `--low-priority` | eigene CPU- und I/O-Priorität senken (Linux: nice 10 und I/O-Klasse idle; FreeBSD: nice 10; Windows: Hintergrundmodus) |
+| `--time-budget 10m` | Zeitbudget für den ganzen Scan, siehe unten |
 | `--fail-on high` | Exit-Code 1, wenn ein Fund mindestens diesen Schweregrad hat |
 
 **Exit-Codes:** `0` keine Funde ≥ `--fail-on` · `1` Funde ≥ `--fail-on` · `2` Bedien- oder Laufzeitfehler · `3` ein Modul ist fehlgeschlagen. Damit eignet sich GrabSEC für Cron, CI und Ansible.
@@ -264,6 +267,16 @@ CRITICAL [dynamic] rootkit     LNX-RK-006  Listening port 31337 hidden from /pro
 
 `status.state` ist einer von `completed`, `partial` (lief, aber mit eingeschränkter Sicht; `detail` nennt den Grund), `skipped` oder `failed`.
 
+### Last und Laufzeit
+
+GrabSEC führt unabhängige Module parallel aus und verteilt Hash- und YARA-Scans auf mehrere Threads. Die Ergebnisse sind dieselben wie bei `-j 1`. Auf einem 5-Kern-System mit rund 21 000 Dateien in `/usr/lib` sank die Laufzeit von 6,7 s (`-j 1`) auf 2,8 s (`-j 4`).
+
+Auf ausgelasteten Produktionssystemen helfen `--low-priority` und `--time-budget`:
+
+- **Ablauf:** Schnelle Prüfungen (Rootkit-Cross-Views, Persistenz, Prozesse, Netzwerk, Härtung) starten immer zuerst. Teure Dateisystem-Durchläufe (Hash-/YARA-Scan, SUID-Suche, Paket-Integrität, Baseline) laufen danach.
+- **Wenn das Budget abläuft:** Module, die noch nicht begonnen haben, werden mit Begründung übersprungen. Datei- und Speicherscans brechen ab und melden, wie weit sie gekommen sind (Status `partial`). Andere laufende Module werden nicht unterbrochen, sie sind kurz.
+- **Ergebnis:** Ein Scan mit Budget kann also unvollständig sein, das steht dann aber im Report.
+
 ### Konfigurationsdatei
 
 Alle Optionen von `grabsec scan` lassen sich in einer TOML-Datei festlegen, praktisch für Cron und Ansible. GrabSEC lädt sie automatisch vom Standardort, falls vorhanden:
@@ -282,6 +295,8 @@ paths = ["/srv/www", "/opt"]
 exclude = ["linux-pkg-integrity"]
 max-file-size = "64M"
 fail-on = "medium"
+low-priority = true
+time-budget = "30m"
 suppress = ["suppress.toml"]     # relativ zur Konfigurationsdatei
 
 [[suppress]]                     # Allowlist direkt in der Datei
@@ -345,7 +360,7 @@ GrabSEC erkennt beim Start, ob es als root bzw. als erhöhter Administrator läu
 - **Die Integrität der Syscall-Tabelle** lässt sich aus dem Userspace nicht prüfen.
 - **Unbekannte Malware.** Ohne passende Signatur bleiben nur Heuristiken. Die Erkennung hängt direkt davon ab, wie **aktuell die Hash-Listen und Regeln** sind; eingebaut ist nur der EICAR-Testeintrag plus einige breite Heuristik-Regeln.
 - **Paket-Prüfsummen und lokale Baselines** liegen auf derselben Platte. Ein Angreifer mit root kann sie mitfälschen. Baselines deshalb extern aufbewahren.
-- **Windows:** Prozess-Kommandozeilen werden noch nicht gelesen (PEB), geplante Aufgaben nur aus dem XML-Speicher, WMI-Subscriptions noch gar nicht. Der Windows-Code ist typgeprüft und unit-getestet, die Laufzeittests auf echten Windows-Systemen stehen aber noch aus (siehe Roadmap).
+- **Windows:** Prozess-Kommandozeilen werden noch nicht gelesen (PEB), geplante Aufgaben nur aus dem XML-Speicher, WMI-Subscriptions noch gar nicht. Die CI testet und scannt auf echten Windows- und FreeBSD-Systemen (GitHub-Runner bzw. VM). Das sind aber frische Systeme ohne echte Infektionen; Rootkit-Simulationen stehen noch aus (siehe Roadmap).
 - **Fehlalarme** sind bei Heuristiken unvermeidbar. Typische Fälle: RWX-Speicher bei JIT-Runtimes, gelöschte Binaries nach Paket-Updates, ungewöhnliche, aber legitime SUID-Programme von Drittanbietern, Ports aus der Liste „verdächtiger Ports“, out-of-tree-Kernelmodule wie NVIDIA, VirtualBox oder ZFS. Jeder Fund nennt deshalb in `reason` auch die bekannten harmlosen Ursachen.
 - **Race Conditions:** Cross-View-Prüfungen wiederholen jeden Kandidaten, bevor sie ihn melden. Ein Prozess, der genau zwischen zwei Schnappschüssen startet, kann trotzdem einmalig auftauchen. Ein zweiter Scan bestätigt oder entkräftet den Fund.
 

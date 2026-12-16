@@ -11,7 +11,7 @@ use grabsec_checks::common::integrity::create_baseline;
 use grabsec_checks::{ResourceOptions, Resources, all_modules};
 use grabsec_core::engine::EngineEvent;
 use grabsec_core::output::{render_console, render_json};
-use grabsec_core::util::parse_size;
+use grabsec_core::util::{parse_duration, parse_size};
 use grabsec_core::{Engine, ModuleSelection, ModuleStatus, ScanConfig, ScanContext, Severity, SuppressionList};
 use grabsec_signatures::hashing::{Wanted, hash_file};
 use grabsec_signatures::yara::RuleSet;
@@ -126,6 +126,17 @@ struct ScanArgs {
     /// Exit with code 1 if a finding at or above this severity exists [default: high].
     #[arg(long)]
     fail_on: Option<Severity>,
+    /// Worker threads for modules and file scans [default: CPU cores, at most 4].
+    #[arg(short = 'j', long, value_parser = clap::value_parser!(u16).range(1..=64))]
+    jobs: Option<u16>,
+    /// Lower GrabSEC's own CPU and I/O priority (nice 10 / idle I/O class on
+    /// Linux, background mode on Windows) to reduce load on busy hosts.
+    #[arg(long)]
+    low_priority: bool,
+    /// Overall time budget (e.g. 10m, 1h). Modules not started by then are
+    /// skipped; file and memory scans stop early. Both are reported.
+    #[arg(long, value_parser = parse_duration, value_name = "DURATION")]
+    time_budget: Option<std::time::Duration>,
     /// Configuration file (default: loaded from the platform location if present,
     /// e.g. /etc/grabsec/grabsec.toml). Command-line options take precedence.
     #[arg(long, value_name = "FILE", conflicts_with = "no_config")]
@@ -277,6 +288,15 @@ fn scan(a: ScanArgs) -> Result<u8> {
         }
     }
 
+    if s.low_priority {
+        for r in grabsec_platform::priority::lower_priority() {
+            match r {
+                Ok(what) if !a.quiet => eprintln!("note: low priority: {what}"),
+                Ok(_) => {}
+                Err(e) => eprintln!("warning: could not lower priority: {e}"),
+            }
+        }
+    }
     let platform = grabsec_platform::current();
     let config = ScanConfig {
         scan_paths: s.paths.clone(),
@@ -284,6 +304,8 @@ fn scan(a: ScanArgs) -> Result<u8> {
         max_depth: s.max_depth,
         baseline: s.baseline.clone(),
         deep: s.deep,
+        jobs: s.jobs,
+        deadline: s.time_budget.map(|b| std::time::Instant::now() + b),
         ..ScanConfig::default()
     };
     let ctx = ScanContext::new(platform.as_ref(), &config);

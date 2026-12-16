@@ -46,6 +46,14 @@ pub struct Entry<'a> {
 /// symlinks, devices …). Directories themselves are reported via `visit_dir`
 /// if given.
 pub fn walk(root: &Path, opts: &WalkOptions, visit: &mut dyn FnMut(&Entry<'_>)) -> WalkStats {
+    walk_until(root, opts, &mut |e| {
+        visit(e);
+        true
+    })
+}
+
+/// Like [`walk`], but stops as soon as `visit` returns `false`.
+pub fn walk_until(root: &Path, opts: &WalkOptions, visit: &mut dyn FnMut(&Entry<'_>) -> bool) -> WalkStats {
     let mut stats = WalkStats::default();
     let root_meta = match fs::symlink_metadata(root) {
         Ok(m) => m,
@@ -56,7 +64,7 @@ pub fn walk(root: &Path, opts: &WalkOptions, visit: &mut dyn FnMut(&Entry<'_>)) 
     };
     if !root_meta.is_dir() {
         stats.files += 1;
-        visit(&Entry { path: root, meta: &root_meta, depth: 0 });
+        let _ = visit(&Entry { path: root, meta: &root_meta, depth: 0 });
         return stats;
     }
     let root_dev = device_of(&root_meta);
@@ -100,7 +108,9 @@ pub fn walk(root: &Path, opts: &WalkOptions, visit: &mut dyn FnMut(&Entry<'_>)) 
                 stack.push((path, depth + 1));
             } else {
                 stats.files += 1;
-                visit(&Entry { path: &path, meta: &meta, depth: depth + 1 });
+                if !visit(&Entry { path: &path, meta: &meta, depth: depth + 1 }) {
+                    return stats;
+                }
             }
         }
     }
@@ -129,6 +139,21 @@ fn device_of(_m: &Metadata) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walk_until_stops_early() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..10 {
+            fs::write(dir.path().join(format!("f{i}")), b"x").unwrap();
+        }
+        let mut n = 0;
+        let st = walk_until(dir.path(), &WalkOptions::default(), &mut |_| {
+            n += 1;
+            n < 3
+        });
+        assert_eq!(n, 3);
+        assert_eq!(st.files, 3);
+    }
 
     #[test]
     fn walks_respecting_depth_and_skip() {

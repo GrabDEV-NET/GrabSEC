@@ -1,6 +1,8 @@
 //! The scan engine: selects, runs and isolates check modules.
 
 use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::time::{Instant, SystemTime};
 
 use crate::context::ScanContext;
@@ -88,54 +90,66 @@ impl Engine {
             );
         }
 
+        // Modules run on `jobs` worker threads. Workers send progress and
+        // results over a channel; this thread reports progress and puts the
+        // results back into registry order.
         let total = selected.len();
-        for (index, m) in selected.into_iter().enumerate() {
-            on_event(EngineEvent::ModuleStarted { id: m.id(), index, total });
-            let mt = Instant::now();
-
-            let supported = m.os_families().is_empty() || m.os_families().contains(&family);
-            let (status, mut out_findings, inspected) = if !supported {
-                (ModuleStatus::Skipped(format!("not available on {}", family.as_str())), vec![], 0)
-            } else if m.privilege_need() == PrivilegeNeed::Required && !ctx.is_elevated() {
-                (ModuleStatus::Skipped("requires root/Administrator privileges".into()), vec![], 0)
-            } else {
-                let result = panic::catch_unwind(AssertUnwindSafe(|| m.run(ctx)));
-                match result {
-                    Ok(Ok(mut out)) => {
-                        if m.privilege_need() == PrivilegeNeed::Recommended && !ctx.is_elevated() {
-                            out.limit("not elevated: results limited to what the current user can see");
-                        }
-                        let status = if let Some(reason) = out.skipped.take() {
-                            ModuleStatus::Skipped(reason)
-                        } else if out.limitations.is_empty() {
-                            ModuleStatus::Completed
-                        } else {
-                            ModuleStatus::Partial(out.limitations.join("; "))
-                        };
-                        (status, out.findings, out.inspected)
+        let workers = ctx.jobs().min(total.max(1));
+        // execution order: quick modules first, expensive ones last
+        // (stable, so registry order holds within each group)
+        let mut order: Vec<usize> = (0..total).collect();
+        order.sort_by_key(|i| selected[*i].is_expensive());
+        let next = AtomicUsize::new(0);
+        let started = AtomicUsize::new(0);
+        let mut results: Vec<Option<ModuleResult>> = (0..total).map(|_| None).collect();
+        std::thread::scope(|scope| {
+            let (tx, rx) = mpsc::channel::<Msg>();
+            for _ in 0..workers {
+                let tx = tx.clone();
+                let (selected, order, next, started) = (&selected, &order, &next, &started);
+                scope.spawn(move || {
+                    while let Some(&i) = order.get(next.fetch_add(1, Ordering::SeqCst)) {
+                        let m = selected[i];
+                        let n = started.fetch_add(1, Ordering::SeqCst);
+                        let _ = tx.send(Msg::Started { i, n });
+                        let mt = Instant::now();
+                        let (status, findings, inspected) = run_module(m, ctx, family);
+                        let ms = mt.elapsed().as_millis() as u64;
+                        let _ = tx.send(Msg::Finished { i, status, findings, inspected, ms });
                     }
-                    Ok(Err(e)) => (ModuleStatus::Failed(e.to_string()), vec![], 0),
-                    Err(panic) => {
-                        let msg = panic
-                            .downcast_ref::<&str>()
-                            .map(|s| s.to_string())
-                            .or_else(|| panic.downcast_ref::<String>().cloned())
-                            .unwrap_or_else(|| "unknown panic".into());
-                        (ModuleStatus::Failed(format!("module panicked: {msg}")), vec![], 0)
+                });
+            }
+            drop(tx);
+            for msg in rx {
+                match msg {
+                    Msg::Started { i, n } => {
+                        on_event(EngineEvent::ModuleStarted { id: selected[i].id(), index: n, total })
+                    }
+                    Msg::Finished { i, status, findings, inspected, ms } => {
+                        on_event(EngineEvent::ModuleFinished {
+                            id: selected[i].id(),
+                            status: &status,
+                            findings: findings.len(),
+                        });
+                        results[i] = Some((status, findings, inspected, ms));
                     }
                 }
-            };
+            }
+        });
 
+        for (m, r) in selected.iter().zip(results) {
+            // a worker that died outside catch_unwind leaves no result
+            let (status, mut out_findings, inspected, ms) =
+                r.unwrap_or_else(|| (ModuleStatus::Failed("worker thread aborted".into()), vec![], 0, 0));
             for f in &mut out_findings {
                 f.module = m.id().to_string();
             }
-            on_event(EngineEvent::ModuleFinished { id: m.id(), status: &status, findings: out_findings.len() });
             runs.push(ModuleRun {
                 id: m.id().to_string(),
                 category: m.category(),
                 analysis: m.analysis(),
                 status,
-                duration_ms: mt.elapsed().as_millis() as u64,
+                duration_ms: ms,
                 findings: out_findings.len(),
                 inspected,
             });
@@ -143,6 +157,57 @@ impl Engine {
         }
 
         Report::new(host, ctx.privileges.clone(), started_at, t0.elapsed(), runs, findings)
+    }
+}
+
+/// status, findings, inspected, duration in ms
+type ModuleResult = (ModuleStatus, Vec<Finding>, u64, u64);
+
+enum Msg {
+    Started { i: usize, n: usize },
+    Finished { i: usize, status: ModuleStatus, findings: Vec<Finding>, inspected: u64, ms: u64 },
+}
+
+/// Run one module with privilege/platform checks, time budget and panic
+/// isolation.
+fn run_module(
+    m: &dyn CheckModule,
+    ctx: &ScanContext<'_>,
+    family: crate::platform::OsFamily,
+) -> (ModuleStatus, Vec<Finding>, u64) {
+    let supported = m.os_families().is_empty() || m.os_families().contains(&family);
+    if !supported {
+        return (ModuleStatus::Skipped(format!("not available on {}", family.as_str())), vec![], 0);
+    }
+    if m.privilege_need() == PrivilegeNeed::Required && !ctx.is_elevated() {
+        return (ModuleStatus::Skipped("requires root/Administrator privileges".into()), vec![], 0);
+    }
+    if ctx.time_up() {
+        return (ModuleStatus::Skipped("time budget exhausted before the module started".into()), vec![], 0);
+    }
+    match panic::catch_unwind(AssertUnwindSafe(|| m.run(ctx))) {
+        Ok(Ok(mut out)) => {
+            if m.privilege_need() == PrivilegeNeed::Recommended && !ctx.is_elevated() {
+                out.limit("not elevated: results limited to what the current user can see");
+            }
+            let status = if let Some(reason) = out.skipped.take() {
+                ModuleStatus::Skipped(reason)
+            } else if out.limitations.is_empty() {
+                ModuleStatus::Completed
+            } else {
+                ModuleStatus::Partial(out.limitations.join("; "))
+            };
+            (status, out.findings, out.inspected)
+        }
+        Ok(Err(e)) => (ModuleStatus::Failed(e.to_string()), vec![], 0),
+        Err(panic) => {
+            let msg = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".into());
+            (ModuleStatus::Failed(format!("module panicked: {msg}")), vec![], 0)
+        }
     }
 }
 
@@ -244,10 +309,21 @@ mod tests {
                     Ok(o)
                 }
                 1 => Err("boom".into()),
+                3 => {
+                    // measure concurrency: how many modules run at the same time
+                    let now = RUNNING.fetch_add(1, Ordering::SeqCst) + 1;
+                    PEAK.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    RUNNING.fetch_sub(1, Ordering::SeqCst);
+                    Ok(ModuleOutput::new())
+                }
                 _ => panic!("kaputt"),
             }
         }
     }
+
+    static RUNNING: AtomicUsize = AtomicUsize::new(0);
+    static PEAK: AtomicUsize = AtomicUsize::new(0);
 
     fn m(id: &'static str) -> Fixed {
         Fixed { id, need: PrivilegeNeed::None, deep: false, families: &[], behaviour: 0 }
@@ -277,6 +353,96 @@ mod tests {
         assert!(matches!(status_of(&r, "panic"), ModuleStatus::Failed(e) if e.contains("kaputt")));
         assert_eq!(r.findings.len(), 1);
         assert_eq!(r.findings[0].module, "ok");
+    }
+
+    #[test]
+    fn parallel_keeps_order_isolation_and_progress() {
+        let prev = panic::take_hook();
+        panic::set_hook(Box::new(|_| {}));
+        let ids = ["s1", "s2", "s3", "s4"];
+        let mut mods: Vec<Box<dyn CheckModule>> =
+            ids.iter().map(|id| Box::new(Fixed { behaviour: 3, ..m(id) }) as Box<dyn CheckModule>).collect();
+        mods.push(Box::new(Fixed { behaviour: 2, ..m("panic") }));
+        mods.push(Box::new(m("ok")));
+        let engine = Engine::new(mods);
+        let p = MockPlatform { elevated: true };
+        let cfg = ScanConfig { jobs: 4, ..ScanConfig::default() };
+        let ctx = ScanContext::new(&p, &cfg);
+        let (mut started, mut finished) = (Vec::new(), 0);
+        PEAK.store(0, Ordering::SeqCst);
+        let r = engine.run(&ctx, &ModuleSelection::default(), |ev| match ev {
+            EngineEvent::ModuleStarted { index, total, .. } => {
+                assert_eq!(total, 6);
+                started.push(index);
+            }
+            EngineEvent::ModuleFinished { .. } => finished += 1,
+        });
+        panic::set_hook(prev);
+
+        assert!(PEAK.load(Ordering::SeqCst) >= 2, "modules did not run in parallel");
+        let order: Vec<&str> = r.modules.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(order, ["s1", "s2", "s3", "s4", "panic", "ok"], "registry order kept");
+        started.sort_unstable();
+        assert_eq!(started, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(finished, 6);
+        assert!(matches!(status_of(&r, "panic"), ModuleStatus::Failed(e) if e.contains("kaputt")));
+        assert_eq!(r.findings.iter().filter(|f| f.module == "ok").count(), 1);
+    }
+
+    struct Costly(&'static str, bool);
+    impl CheckModule for Costly {
+        fn id(&self) -> &'static str {
+            self.0
+        }
+        fn description(&self) -> &'static str {
+            "test"
+        }
+        fn category(&self) -> Category {
+            Category::Malware
+        }
+        fn analysis(&self) -> AnalysisKind {
+            AnalysisKind::Static
+        }
+        fn is_expensive(&self) -> bool {
+            self.1
+        }
+        fn run(&self, _ctx: &ScanContext<'_>) -> Result<ModuleOutput, ModuleError> {
+            Ok(ModuleOutput::new())
+        }
+    }
+
+    #[test]
+    fn expensive_modules_start_last_report_order_kept() {
+        let engine = Engine::new(vec![
+            Box::new(Costly("walk", true)),
+            Box::new(Costly("quick1", false)),
+            Box::new(Costly("pkg", true)),
+            Box::new(Costly("quick2", false)),
+        ]);
+        let p = MockPlatform { elevated: true };
+        let cfg = ScanConfig::default(); // jobs = 1: start order is deterministic
+        let ctx = ScanContext::new(&p, &cfg);
+        let mut starts = Vec::new();
+        let r = engine.run(&ctx, &ModuleSelection::default(), |ev| {
+            if let EngineEvent::ModuleStarted { id, .. } = ev {
+                starts.push(id.to_string());
+            }
+        });
+        assert_eq!(starts, ["quick1", "quick2", "walk", "pkg"]);
+        let order: Vec<&str> = r.modules.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(order, ["walk", "quick1", "pkg", "quick2"]);
+    }
+
+    #[test]
+    fn time_budget_skips_modules_not_started() {
+        let engine = Engine::new(vec![Box::new(m("a")), Box::new(m("b"))]);
+        let p = MockPlatform { elevated: true };
+        let cfg = ScanConfig { deadline: Some(std::time::Instant::now()), ..ScanConfig::default() };
+        let ctx = ScanContext::new(&p, &cfg);
+        let r = engine.run(&ctx, &ModuleSelection::default(), |_| {});
+        assert!(matches!(status_of(&r, "a"), ModuleStatus::Skipped(e) if e.contains("time budget")));
+        assert!(matches!(status_of(&r, "b"), ModuleStatus::Skipped(_)));
+        assert!(r.findings.is_empty());
     }
 
     #[test]

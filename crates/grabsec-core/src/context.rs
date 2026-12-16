@@ -1,6 +1,7 @@
 //! Scan configuration and the context handed to every module.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +23,17 @@ pub struct ScanConfig {
     pub deep: bool,
     /// Bytes of process memory to scan per process in memory scans.
     pub max_memory_per_process: u64,
+    /// Worker threads for modules and file scans (1 = sequential).
+    #[serde(default = "one")]
+    pub jobs: usize,
+    /// Global time budget: modules not started by then are skipped, file
+    /// and memory scans stop early and report it.
+    #[serde(skip)]
+    pub deadline: Option<Instant>,
+}
+
+fn one() -> usize {
+    1
 }
 
 impl Default for ScanConfig {
@@ -33,6 +45,8 @@ impl Default for ScanConfig {
             baseline: None,
             deep: false,
             max_memory_per_process: 256 * 1024 * 1024,
+            jobs: 1,
+            deadline: None,
         }
     }
 }
@@ -52,6 +66,16 @@ impl<'a> ScanContext<'a> {
 
     pub fn is_elevated(&self) -> bool {
         self.privileges.is_elevated()
+    }
+
+    /// True once the global time budget (`--time-budget`) is used up.
+    pub fn time_up(&self) -> bool {
+        self.config.deadline.is_some_and(|d| Instant::now() >= d)
+    }
+
+    /// Worker threads to use (at least 1).
+    pub fn jobs(&self) -> usize {
+        self.config.jobs.max(1)
     }
 
     /// Paths for file scans: user supplied or platform defaults.

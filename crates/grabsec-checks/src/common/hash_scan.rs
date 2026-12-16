@@ -5,7 +5,7 @@ use std::sync::Arc;
 use grabsec_core::module::ModuleError;
 use grabsec_core::{AnalysisKind, Category, CheckModule, ModuleOutput, ScanContext};
 
-use super::filescan::{for_each_scan_file, hash_finding};
+use super::filescan::{FileResult, hash_finding, scan_files};
 use crate::resources::Resources;
 
 pub struct HashScan {
@@ -15,6 +15,9 @@ pub struct HashScan {
 impl CheckModule for HashScan {
     fn id(&self) -> &'static str {
         "hash-scan"
+    }
+    fn is_expensive(&self) -> bool {
+        true
     }
     fn description(&self) -> &'static str {
         "Hash files in the scan paths (MD5/SHA-1/SHA-256) and match against threat hash lists"
@@ -31,13 +34,10 @@ impl CheckModule for HashScan {
             return Ok(ModuleOutput::skip("no hash lists loaded (use --hashes)"));
         }
         let mut out = ModuleOutput::new();
-        let mut found = Vec::new();
-        for_each_scan_file(ctx, &mut out, |path, _| {
-            if let Some(f) = hash_finding(&self.res, path, None) {
-                found.push(f);
-            }
+        scan_files(ctx, &mut out, |path, _| FileResult {
+            findings: hash_finding(&self.res, path, None).into_iter().collect(),
+            unreadable: false,
         });
-        out.findings.extend(found);
         Ok(out)
     }
 }

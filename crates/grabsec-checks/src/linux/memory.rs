@@ -143,7 +143,12 @@ impl CheckModule for LinuxMemory {
         let (mut unreadable, mut mem_unreadable) = (0u32, 0u32);
         let do_yara = ctx.config.deep && !self.res.rules.is_empty();
 
-        for pid in pids.into_iter().filter(|p| *p != me) {
+        let total = pids.len();
+        for (n, pid) in pids.into_iter().filter(|p| *p != me).enumerate() {
+            if ctx.time_up() {
+                out.limit(format!("time budget exhausted: stopped after {n} of {total} processes"));
+                break;
+            }
             let maps = match procfs::maps(pid) {
                 Ok(m) if !m.is_empty() => m,
                 Ok(_) => continue, // kernel thread

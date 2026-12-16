@@ -133,6 +133,13 @@ pub trait CheckModule: Send + Sync {
         false
     }
 
+    /// Long-running modules (file system walks, package verification) are
+    /// started after the quick ones, so that with a time budget or few
+    /// worker threads the fast, high-value checks always run.
+    fn is_expensive(&self) -> bool {
+        false
+    }
+
     /// Execute the check. Must be read-only.
     fn run(&self, ctx: &ScanContext<'_>) -> Result<ModuleOutput, ModuleError>;
 }

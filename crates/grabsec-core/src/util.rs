@@ -67,6 +67,13 @@ pub fn today_utc() -> String {
     t[..10].to_string()
 }
 
+/// Parse a duration such as `90s`, `10m`, `1h 30m`.
+pub fn parse_duration(s: &str) -> Result<std::time::Duration, String> {
+    let d =
+        humantime::parse_duration(s.trim()).map_err(|e| format!("invalid duration {s:?}: {e} (e.g. 90s, 10m, 1h)"))?;
+    if d.is_zero() { Err("duration must be greater than zero".into()) } else { Ok(d) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -39,7 +39,11 @@ impl CheckModule for FreeBsdRootkit {
 
     fn run(&self, ctx: &ScanContext<'_>) -> Result<ModuleOutput, ModuleError> {
         let mut out = ModuleOutput::new();
-        let listed: HashSet<u32> = sysctl::processes()?.items.iter().map(|p| p.pid).collect();
+        let procs = sysctl::processes()?.items;
+        let me = std::process::id();
+        let listed: HashSet<u32> = procs.iter().map(|p| p.pid).collect();
+        // helper processes started by GrabSEC itself (other modules run in parallel)
+        let own_children: HashSet<u32> = procs.iter().filter(|p| p.ppid == Some(me)).map(|p| p.pid).collect();
         let max = listed.iter().copied().max().unwrap_or(0);
         // FreeBSD pid_max default is 99999
         let upto = if ctx.config.deep { 99_999 } else { (max + 1024).min(99_999) };
@@ -59,7 +63,8 @@ impl CheckModule for FreeBsdRootkit {
         }
         if let Some(ps) = run_tool("/bin/ps", &["-axo", "pid=,ppid=,uid=,comm="]) {
             let ps_pids: HashSet<u32> = parse_ps(&ps).into_iter().map(|p| p.pid).collect();
-            for pid in super::ps_view_missing(&listed, &ps_pids, std::process::id(), sysctl::pid_exists) {
+            let alive = |p: u32| !own_children.contains(&p) && sysctl::pid_exists(p);
+            for pid in super::ps_view_missing(&listed, &ps_pids, me, alive) {
                 out.push(
                     Finding::new(
                         "BSD-RK-002",

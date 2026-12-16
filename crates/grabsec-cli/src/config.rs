@@ -21,11 +21,12 @@
 //! *select* (`modules`, `exclude`, `paths`) are replaced by the command line.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use grabsec_core::Severity;
 use grabsec_core::suppress::{EntrySpec, SuppressionList};
-use grabsec_core::util::parse_size;
+use grabsec_core::util::{parse_duration, parse_size};
 use serde::Deserialize;
 
 use crate::ScanArgs;
@@ -65,6 +66,9 @@ struct ScanSpec {
     max_depth: Option<usize>,
     min_severity: Option<Severity>,
     fail_on: Option<Severity>,
+    jobs: Option<u16>,
+    low_priority: Option<bool>,
+    time_budget: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,6 +84,7 @@ pub struct Config {
     pub path: Option<PathBuf>,
     scan: ScanSpec,
     max_file_size: Option<u64>,
+    time_budget: Option<Duration>,
     /// Inline `[[suppress]]` entries.
     pub suppressions: SuppressionList,
     pub warnings: Vec<String>,
@@ -142,8 +147,27 @@ impl Config {
                 parse_size(t).map_err(|e| anyhow::anyhow!("invalid config {}: max-file-size: {e}", path.display()))?,
             ),
         };
+        let time_budget = match &scan.time_budget {
+            None => None,
+            Some(t) => Some(
+                parse_duration(t)
+                    .map_err(|e| anyhow::anyhow!("invalid config {}: time-budget: {e}", path.display()))?,
+            ),
+        };
+        if let Some(j) = scan.jobs
+            && !(1..=64).contains(&j)
+        {
+            bail!("invalid config {}: jobs must be between 1 and 64", path.display());
+        }
         let suppressions = SuppressionList::from_specs(spec.suppress, &path.display().to_string())?;
-        Ok(Config { path: Some(path.to_path_buf()), scan, max_file_size, suppressions, warnings: Vec::new() })
+        Ok(Config {
+            path: Some(path.to_path_buf()),
+            scan,
+            max_file_size,
+            time_budget,
+            suppressions,
+            warnings: Vec::new(),
+        })
     }
 }
 
@@ -185,6 +209,15 @@ pub struct Settings {
     pub max_depth: usize,
     pub min_severity: Severity,
     pub fail_on: Severity,
+    pub jobs: usize,
+    pub low_priority: bool,
+    pub time_budget: Option<Duration>,
+}
+
+/// Default worker count: CPU cores, at most 4 (a scanner should not
+/// monopolise a production host).
+pub fn default_jobs() -> usize {
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(4)
 }
 
 /// Merge: command line wins over the config file, which wins over defaults.
@@ -209,6 +242,9 @@ pub fn merge(a: &ScanArgs, c: &Config) -> Result<Settings> {
         max_depth: a.max_depth.or(s.max_depth).unwrap_or(DEFAULT_MAX_DEPTH),
         min_severity: a.min_severity.or(s.min_severity).unwrap_or(DEFAULT_MIN_SEVERITY),
         fail_on: a.fail_on.or(s.fail_on).unwrap_or(DEFAULT_FAIL_ON),
+        jobs: a.jobs.or(s.jobs).map(usize::from).unwrap_or_else(default_jobs),
+        low_priority: a.low_priority || s.low_priority.unwrap_or(false),
+        time_budget: a.time_budget.or(c.time_budget),
     };
     if settings.max_depth == 0 {
         bail!("max-depth must be at least 1");
@@ -244,6 +280,8 @@ mod tests {
         assert_eq!(s.min_severity, Severity::Low);
         assert_eq!(s.fail_on, Severity::High);
         assert!(s.paths.is_empty() && s.suppress.is_empty() && !s.deep);
+        assert!((1..=4).contains(&s.jobs));
+        assert!(!s.low_priority && s.time_budget.is_none());
     }
 
     #[test]
@@ -259,6 +297,9 @@ mod tests {
             min-severity = "info"
             fail-on = "medium"
             deep = true
+            jobs = 2
+            low-priority = true
+            time-budget = "15m"
 
             [[suppress]]
             rule = "SSH-003"
@@ -274,6 +315,9 @@ mod tests {
         assert_eq!(s.min_severity, Severity::Info);
         assert_eq!(s.fail_on, Severity::Medium);
         assert!(s.deep);
+        assert_eq!(s.jobs, 2);
+        assert!(s.low_priority);
+        assert_eq!(s.time_budget, Some(Duration::from_secs(900)));
         assert_eq!(c.suppressions.entries().len(), 1);
     }
 
@@ -288,7 +332,20 @@ mod tests {
             max-file-size = 1000
         "#);
         let s = merge(
-            &args(&["-p", "/opt", "-m", "suid", "--rules", "/tmp/r", "--fail-on", "critical", "--max-file-size", "1K"]),
+            &args(&[
+                "-p",
+                "/opt",
+                "-m",
+                "suid",
+                "--rules",
+                "/tmp/r",
+                "--fail-on",
+                "critical",
+                "--max-file-size",
+                "1K",
+                "-j",
+                "3",
+            ]),
             &c,
         )
         .unwrap();
@@ -297,6 +354,7 @@ mod tests {
         assert_eq!(s.rules, [PathBuf::from("/etc/grabsec/rules"), PathBuf::from("/tmp/r")]);
         assert_eq!(s.fail_on, Severity::Critical);
         assert_eq!(s.max_file_size, 1024);
+        assert_eq!(s.jobs, 3);
     }
 
     #[test]
@@ -306,6 +364,8 @@ mod tests {
             ("[scan]\nfail_on = \"high\"\n", "unknown field"),
             ("[scan]\nmax-file-size = \"lots\"\n", "max-file-size"),
             ("[scan]\nfail-on = \"severe\"\n", "fail-on"),
+            ("[scan]\ntime-budget = \"soon\"\n", "time-budget"),
+            ("[scan]\njobs = 0\n", "jobs"),
             ("[scna]\n", "unknown field"),
             ("[[suppress]]\nrule = \"*\"\nreason = \"x\"\n", "blanket"),
         ] {

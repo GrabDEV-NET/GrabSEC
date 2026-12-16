@@ -18,6 +18,7 @@
 pub mod parsers;
 pub mod parsers_bsd;
 pub mod parsers_windows;
+pub mod priority;
 
 #[cfg(unix)]
 pub mod unix;
