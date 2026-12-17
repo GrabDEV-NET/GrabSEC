@@ -338,6 +338,11 @@ fn scan(a: ScanArgs) -> Result<u8> {
     }
 
     report.config_file = cfg.path.as_ref().map(|p| p.display().to_string());
+    report.signatures = Some(grabsec_core::report::SignatureData {
+        hashes: res.hashdb.len(),
+        yara_rules: res.rules.len(),
+        ioc_ips: res.ioc_ips.len(),
+    });
     if !suppressions.is_empty() {
         for w in report.apply_suppressions(&suppressions, &grabsec_core::util::today_utc()) {
             if !a.quiet {

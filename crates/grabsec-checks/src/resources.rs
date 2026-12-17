@@ -10,6 +10,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use grabsec_signatures::HashDb;
+use grabsec_signatures::feeds::FeedHeader;
 use grabsec_signatures::yara::RuleSet;
 
 // The rule files are embedded XOR-masked (see build.rs) so that the binary
@@ -110,6 +111,22 @@ impl Resources {
     fn load_ioc_ips(&mut self, p: &Path) {
         match std::fs::read_to_string(p) {
             Ok(t) => {
+                if let Some(h) = t.lines().take(64).find_map(FeedHeader::detect) {
+                    let before = self.ioc_ips.len();
+                    for line in t.lines().filter(|l| !l.trim_start().starts_with('#')) {
+                        if let Some((ip, why)) = h.ip_entry(line) {
+                            self.ioc_ips.entry(ip).or_insert(why);
+                        }
+                    }
+                    if self.ioc_ips.len() == before {
+                        self.warnings.push(format!(
+                            "{}: no ip:port indicators in {} export",
+                            p.display(),
+                            h.feed.label()
+                        ));
+                    }
+                    return;
+                }
                 for (k, v) in parse_kv_lines(&t) {
                     match k.parse::<IpAddr>() {
                         Ok(ip) => {
@@ -165,5 +182,28 @@ mod tests {
         assert!(r.hashdb.is_empty() && r.rules.is_empty());
         assert_eq!(r.ioc_ips.len(), 2);
         assert_eq!(r.warnings.len(), 1);
+    }
+
+    #[test]
+    fn threatfox_export_as_ioc_ips() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("threatfox.csv");
+        std::fs::write(
+            &f,
+            r#"################
+# ThreatFox IOCs: recent additions - CSV format
+#
+# "first_seen_utc","ioc_id","ioc_value","ioc_type","threat_type","fk_malware","malware_alias","malware_printable","last_seen_utc","confidence_level","is_compromised","reference","tags","anonymous","reporter"
+"2026-12-17 11:05:34", "1", "198.51.100.7:8187", "ip:port", "botnet_cc", "win.vidar", "None", "Vidar", "", "100", "False", "None", "vidar", "0", "x"
+"2026-12-17 11:05:35", "2", "198.51.100.7:443", "ip:port", "botnet_cc", "win.vidar", "None", "Vidar", "", "100", "False", "None", "vidar", "0", "x"
+"2026-12-17 11:05:36", "3", "evil.example", "domain", "botnet_cc", "win.vidar", "None", "Vidar", "", "100", "False", "None", "vidar", "0", "x"
+"#,
+        )
+        .unwrap();
+        let r = Resources::load(&ResourceOptions { ioc_ip_paths: vec![f], no_builtin: true, ..Default::default() });
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        assert_eq!(r.ioc_ips.len(), 1);
+        let why = &r.ioc_ips[&"198.51.100.7".parse::<IpAddr>().unwrap()];
+        assert_eq!(why, "Vidar botnet_cc (ThreatFox), port 8187, confidence 100%");
     }
 }

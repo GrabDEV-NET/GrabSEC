@@ -16,7 +16,7 @@ SRC=$2
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok:   $*"; }
-scan() { "$B" scan -m linux-rootkit,linux-ebpf -f json -q -o "$1" || [ $? -eq 1 ]; }
+scan() { "$B" scan -m linux-rootkit,linux-ebpf --min-severity info -f json -q -o "$1" || [ $? -eq 1 ]; }
 has() { jq -e --arg r "$2" "[.findings[] | select(.rule_id == \$r) $3] | length > 0" "$1" >/dev/null; }
 
 W=$(mktemp -d)

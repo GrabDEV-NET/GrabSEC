@@ -5,3 +5,5 @@
 /reports/
 grabsec-report*.json
 baseline*.json
+# abuse.ch exports for local tests (download yourself, see README)
+/csv/

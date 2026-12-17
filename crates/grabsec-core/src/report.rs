@@ -21,6 +21,14 @@ pub struct ModuleRun {
     pub inspected: u64,
 }
 
+/// Amount of signature data the scan used (built-in plus supplied files).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignatureData {
+    pub hashes: usize,
+    pub yara_rules: usize,
+    pub ioc_ips: usize,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Summary {
     pub total: usize,
@@ -62,6 +70,9 @@ pub struct Report {
     /// Configuration file used for this scan, if any.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub config_file: Option<String>,
+    /// Signature data loaded for this scan.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub signatures: Option<SignatureData>,
     pub modules: Vec<ModuleRun>,
     pub findings: Vec<Finding>,
     pub summary: Summary,
@@ -90,6 +101,7 @@ impl Report {
             host,
             privileges,
             config_file: None,
+            signatures: None,
             modules,
             findings,
             summary,

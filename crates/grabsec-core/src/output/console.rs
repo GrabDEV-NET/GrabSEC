@@ -63,6 +63,9 @@ pub fn render_console(report: &Report, color: bool) -> String {
     if let Some(c) = &report.config_file {
         let _ = writeln!(o, "Config  {c}");
     }
+    if let Some(s) = &report.signatures {
+        let _ = writeln!(o, "Data    {} hashes · {} YARA rules · {} IOC addresses", s.hashes, s.yara_rules, s.ioc_ips);
+    }
     if report.privileges.level == PrivilegeLevel::Unprivileged {
         let _ = writeln!(
             o,

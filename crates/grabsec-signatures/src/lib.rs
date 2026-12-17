@@ -4,8 +4,8 @@
 //!
 //! * [`hashing`] – streaming MD5/SHA-1/SHA-256 of files.
 //! * [`hashdb`] – a set of known-bad hashes loaded from simple text lists
-//!   (one hash per line, optional `;name`), compatible with common threat
-//!   feeds such as MalwareBazaar exports.
+//!   (one hash per line, optional `;name`) and from abuse.ch CSV exports.
+//! * [`feeds`] – readers for MalwareBazaar and ThreatFox CSV exports.
 //! * [`yara`] – a pure-Rust engine for a documented *subset* of the YARA
 //!   rule language. It keeps the binary free of C dependencies so it can be
 //!   linked statically everywhere. Rules using YARA modules (`import "pe"`)
@@ -15,6 +15,7 @@
 //! Signatures are only as good as they are current: a hash list detects
 //! exactly the files it lists and nothing else.
 
+pub mod feeds;
 pub mod hashdb;
 pub mod hashing;
 pub mod yara;

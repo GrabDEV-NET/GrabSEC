@@ -259,6 +259,7 @@ CRITICAL [dynamic] rootkit     LNX-RK-006  Listening port 31337 hidden from /pro
   "host": { "hostname": "web01", "os_family": "linux", "os": "linux", "arch": "x86_64", "kernel": "…" },
   "privileges": { "level": "elevated", "user": "root", "detail": null },
   "config_file": "/etc/grabsec/grabsec.toml",
+  "signatures": { "hashes": 4053, "yara_rules": 8, "ioc_ips": 7227 },
   "modules": [ { "id": "linux-rootkit", "category": "rootkit", "analysis": "dynamic",
                  "status": { "state": "partial", "detail": "…" },
                  "duration_ms": 120, "findings": 1, "inspected": 68074 } ],
@@ -274,7 +275,7 @@ CRITICAL [dynamic] rootkit     LNX-RK-006  Listening port 31337 hidden from /pro
 }
 ```
 
-`config_file` fehlt ohne Konfigurationsdatei, `suppressions` ohne Unterdrückungsliste. `state` ist `active` oder `expired`.
+`signatures` nennt die geladenen Signaturdaten (eingebaut plus übergebene Dateien). `config_file` fehlt ohne Konfigurationsdatei, `suppressions` ohne Unterdrückungsliste. `state` ist `active` oder `expired`.
 
 `status.state` ist einer von `completed`, `partial` (lief, aber mit eingeschränkter Sicht; `detail` nennt den Grund), `skipped` oder `failed`.
 
@@ -351,7 +352,17 @@ GrabSEC erkennt beim Start, ob es als root bzw. als erhöhter Administrator läu
 
 ### Signaturen und Datenformate
 
-- **Hash-Listen:** eine Zeile pro Hash (MD5, SHA-1 oder SHA-256, der Typ wird an der Länge erkannt), optional `;Name`. CSV-Exporte, z. B. von MalwareBazaar, funktionieren direkt.
+- **Hash-Listen:** eine Zeile pro Hash (MD5, SHA-1 oder SHA-256, der Typ wird an der Länge erkannt), optional `;Name`. Andere CSV-Dateien funktionieren, solange der Hash die erste Hex-Spalte ist.
+- **abuse.ch-Exporte** werden an ihrer Kopfzeile erkannt und spaltengenau gelesen:
+  - MalwareBazaar (`--hashes`): SHA-256 mit Malware-Familie und Dateityp als Name, z. B. „Mirai (MalwareBazaar, elf)“.
+  - ThreatFox (`--hashes` und `--ioc-ips`): Hash-IOCs als Hashes, `ip:port`-IOCs als IOC-Adressen mit Familie, Port und Confidence in der Begründung von NET-004. Domains und URLs werden übersprungen, GrabSEC wertet keine DNS-Namen aus.
+
+  ```sh
+  # Exporte von bazaar.abuse.ch/export/ und threatfox.abuse.ch/export/ laden (ZIP vorher entpacken)
+  grabsec scan --hashes bazaar-recent.csv --hashes threatfox-recent.csv --ioc-ips threatfox-recent.csv
+  ```
+
+  Die Zeile `Data` im Report (JSON: `signatures`) zeigt, wie viele Hashes, Regeln und IOC-Adressen geladen wurden. Bei ThreatFox-IPs auf die Confidence achten: geteilte Hosting- und CDN-Adressen können zu Fehlalarmen führen. Die Nutzungsbedingungen von abuse.ch gelten für die Daten.
 - **YARA:** GrabSEC enthält eine eigene Pure-Rust-Engine für eine dokumentierte Teilmenge: Text-, Hex- und Regex-Strings, die Modifier `nocase`/`wide`/`ascii`/`fullword`, Wildcards, Jumps und Alternativen in Hex-Strings, Bedingungen mit `and`/`or`/`not`, `N of`, `#`, `@`, `at`, `in`, `filesize`, `uint8/16/32(be)` und Verweise auf andere Regeln. **YARA-Module** (`import "pe"` …) werden nicht unterstützt. Solche Dateien überspringt GrabSEC mit einer Warnung; `grabsec rules <dir>` zeigt, welche Dateien betroffen sind.
 - **IOC-IPs:** eine IP pro Zeile, optional `;Beschreibung`.
 

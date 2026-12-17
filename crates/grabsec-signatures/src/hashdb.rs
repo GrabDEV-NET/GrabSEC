@@ -13,10 +13,13 @@
 //! 64 = SHA-256). Separators `;`, `,`, tab and whitespace are accepted; the
 //! remainder of the line becomes the threat name.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::sync::Arc;
 
+use crate::feeds::FeedHeader;
 use crate::hashing::{FileHashes, Wanted};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
@@ -46,10 +49,12 @@ impl HashKind {
     }
 }
 
+/// Names and sources repeat a lot (malware families, one file per feed):
+/// they are interned and shared between entries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
-    name: Option<String>,
-    source: String,
+    name: Option<Arc<str>>,
+    source: Arc<str>,
 }
 
 /// A positive lookup result.
@@ -62,11 +67,28 @@ pub struct HashHit {
     pub source: String,
 }
 
+/// Digests are stored binary (16/20/32 bytes instead of hex strings) so
+/// that full feed dumps with millions of entries stay small in memory.
 #[derive(Debug, Clone, Default)]
 pub struct HashDb {
-    md5: HashMap<String, Entry>,
-    sha1: HashMap<String, Entry>,
-    sha256: HashMap<String, Entry>,
+    md5: HashMap<[u8; 16], Entry>,
+    sha1: HashMap<[u8; 20], Entry>,
+    sha256: HashMap<[u8; 32], Entry>,
+    strings: HashSet<Arc<str>>,
+}
+
+/// Decode a hex digest of exactly `N` bytes.
+fn decode_hex<const N: usize>(hex: &str) -> Option<[u8; N]> {
+    let b = hex.as_bytes();
+    if b.len() != 2 * N {
+        return None;
+    }
+    let nib = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let mut out = [0u8; N];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = nib(b[2 * i])? << 4 | nib(b[2 * i + 1])?;
+    }
+    Some(out)
 }
 
 /// Statistics of one load operation.
@@ -94,31 +116,32 @@ impl HashDb {
         Wanted { md5: !self.md5.is_empty(), sha1: !self.sha1.is_empty(), sha256: !self.sha256.is_empty() }
     }
 
+    fn intern(&mut self, s: &str) -> Arc<str> {
+        if let Some(a) = self.strings.get(s) {
+            return a.clone();
+        }
+        let a: Arc<str> = Arc::from(s);
+        self.strings.insert(a.clone());
+        a
+    }
+
     pub fn insert(&mut self, hash: &str, name: Option<&str>, source: &str) -> bool {
-        let h = hash.trim().to_ascii_lowercase();
-        if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return false;
-        }
+        let h = hash.trim();
         let Some(kind) = HashKind::from_len(h.len()) else { return false };
-        let entry =
-            Entry { name: name.map(str::trim).filter(|n| !n.is_empty()).map(String::from), source: source.to_string() };
-        self.map_mut(kind).insert(h, entry);
-        true
-    }
-
-    fn map_mut(&mut self, kind: HashKind) -> &mut HashMap<String, Entry> {
+        let name = name.map(str::trim).filter(|n| !n.is_empty()).map(|n| self.intern(n));
+        let entry = Entry { name, source: self.intern(source) };
         match kind {
-            HashKind::Md5 => &mut self.md5,
-            HashKind::Sha1 => &mut self.sha1,
-            HashKind::Sha256 => &mut self.sha256,
+            HashKind::Md5 => decode_hex(h).map(|k| self.md5.insert(k, entry)).is_some(),
+            HashKind::Sha1 => decode_hex(h).map(|k| self.sha1.insert(k, entry)).is_some(),
+            HashKind::Sha256 => decode_hex(h).map(|k| self.sha256.insert(k, entry)).is_some(),
         }
     }
 
-    fn map(&self, kind: HashKind) -> &HashMap<String, Entry> {
+    fn get(&self, kind: HashKind, hex: &str) -> Option<&Entry> {
         match kind {
-            HashKind::Md5 => &self.md5,
-            HashKind::Sha1 => &self.sha1,
-            HashKind::Sha256 => &self.sha256,
+            HashKind::Md5 => self.md5.get(&decode_hex(hex)?),
+            HashKind::Sha1 => self.sha1.get(&decode_hex(hex)?),
+            HashKind::Sha256 => self.sha256.get(&decode_hex(hex)?),
         }
     }
 
@@ -126,38 +149,64 @@ impl HashDb {
     /// counted, not treated as errors (feeds often carry headers).
     pub fn load_str(&mut self, text: &str, source: &str) -> LoadStats {
         let mut st = LoadStats::default();
-        for raw in text.lines() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
-                continue;
-            }
-            let fields: Vec<&str> = line
-                .split([';', ',', '\t', ' '])
-                .map(|f| f.trim().trim_matches('"'))
-                .filter(|f| !f.is_empty())
-                .collect();
-            let hash_idx = fields
-                .iter()
-                .position(|f| HashKind::from_len(f.len()).is_some() && f.bytes().all(|b| b.is_ascii_hexdigit()));
-            match hash_idx {
-                Some(i) => {
-                    let name = if fields.len() > i + 1 { Some(fields[i + 1..].join(" ")) } else { None };
-                    if self.insert(fields[i], name.as_deref(), source) {
-                        st.added += 1;
-                    } else {
-                        st.skipped_lines += 1;
-                    }
-                }
-                None => st.skipped_lines += 1,
-            }
+        let mut feed: Option<FeedHeader> = None;
+        for line in text.lines() {
+            self.load_line(line, source, &mut feed, &mut st);
         }
         st
     }
 
+    /// Stream a file line by line: feed dumps can be hundreds of MB.
     pub fn load_file(&mut self, path: &Path) -> std::io::Result<LoadStats> {
-        let bytes = fs::read(path)?;
-        let text = String::from_utf8_lossy(&bytes);
-        Ok(self.load_str(&text, &path.display().to_string()))
+        let source = path.display().to_string();
+        let mut reader = BufReader::with_capacity(1 << 20, fs::File::open(path)?);
+        let mut st = LoadStats::default();
+        let mut feed: Option<FeedHeader> = None;
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            if reader.read_until(b'\n', &mut buf)? == 0 {
+                return Ok(st);
+            }
+            let line = String::from_utf8_lossy(&buf);
+            self.load_line(&line, &source, &mut feed, &mut st);
+        }
+    }
+
+    fn load_line(&mut self, raw: &str, source: &str, feed: &mut Option<FeedHeader>, st: &mut LoadStats) {
+        let line = raw.trim();
+        if line.starts_with('#') {
+            if let Some(h) = FeedHeader::detect(line) {
+                *feed = Some(h);
+            }
+            return;
+        }
+        if line.is_empty() || line.starts_with("//") {
+            return;
+        }
+        if let Some(h) = feed {
+            match h.hash_entry(line) {
+                Some((hash, name)) if self.insert(&hash, Some(&name), source) => st.added += 1,
+                _ => st.skipped_lines += 1,
+            }
+            return;
+        }
+        let fields: Vec<&str> =
+            line.split([';', ',', '\t', ' ']).map(|f| f.trim().trim_matches('"')).filter(|f| !f.is_empty()).collect();
+        let hash_idx = fields
+            .iter()
+            .position(|f| HashKind::from_len(f.len()).is_some() && f.bytes().all(|b| b.is_ascii_hexdigit()));
+        match hash_idx {
+            Some(i) => {
+                let name = if fields.len() > i + 1 { Some(fields[i + 1..].join(" ")) } else { None };
+                if self.insert(fields[i], name.as_deref(), source) {
+                    st.added += 1;
+                } else {
+                    st.skipped_lines += 1;
+                }
+            }
+            None => st.skipped_lines += 1,
+        }
     }
 
     /// Load a file or every `*.txt`/`*.csv`/`*.hashes` file in a directory.
@@ -195,9 +244,14 @@ impl HashDb {
         ];
         for (kind, value) in candidates {
             if let Some(v) = value
-                && let Some(e) = self.map(kind).get(v)
+                && let Some(e) = self.get(kind, v)
             {
-                return Some(HashHit { kind, hash: v.to_string(), name: e.name.clone(), source: e.source.clone() });
+                return Some(HashHit {
+                    kind,
+                    hash: v.to_string(),
+                    name: e.name.as_deref().map(String::from),
+                    source: e.source.to_string(),
+                });
             }
         }
         None
@@ -225,6 +279,25 @@ mod tests {
         assert_eq!(st.skipped_lines, 2);
         assert_eq!(db.len(), 3);
         assert_eq!(db.wanted(), Wanted::ALL);
+    }
+
+    #[test]
+    fn malwarebazaar_export() {
+        let mut db = HashDb::new();
+        let text = format!(
+            "# MalwareBazaar recent malware samples (CSV)\n\
+             # \"first_seen_utc\",\"sha256_hash\",\"md5_hash\",\"sha1_hash\",\"reporter\",\"file_name\",\"file_type_guess\",\"mime_type\",\"signature\",\"clamav\",\"vtpercent\",\"imphash\",\"ssdeep\",\"tlsh\"\n\
+             \"2026-12-17 11:00:00\", \"{}\", \"{}\", \"{}\", \"r\", \"x, y.exe\", \"exe\", \"application/x-dosexec\", \"AgentTesla\", \"n/a\", \"n/a\", \"n/a\", \"\", \"\"\n",
+            "a".repeat(64),
+            "b".repeat(32),
+            "c".repeat(40)
+        );
+        let st = db.load_str(&text, "bazaar");
+        assert_eq!((st.added, st.skipped_lines), (1, 0));
+        // only SHA-256 is taken, so no MD5/SHA-1 needs to be computed
+        assert_eq!(db.wanted(), Wanted::SHA256);
+        let h = FileHashes { sha256: Some("a".repeat(64)), ..Default::default() };
+        assert_eq!(db.lookup(&h).unwrap().name.as_deref(), Some("AgentTesla (MalwareBazaar, exe)"));
     }
 
     #[test]
