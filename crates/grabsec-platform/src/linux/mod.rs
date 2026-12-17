@@ -4,6 +4,7 @@
 //! (`procfs`, `netlink`, `kernel`) that Linux-specific check modules use for
 //! cross-view comparisons.
 
+pub mod bpf;
 pub mod kernel;
 pub mod netlink;
 pub mod persistence;

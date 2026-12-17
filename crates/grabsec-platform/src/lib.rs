@@ -17,6 +17,7 @@
 
 pub mod parsers;
 pub mod parsers_bsd;
+pub mod parsers_kernel;
 pub mod parsers_windows;
 pub mod priority;
 

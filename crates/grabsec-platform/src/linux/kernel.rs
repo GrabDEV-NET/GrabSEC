@@ -50,6 +50,25 @@ pub fn sysctl(name: &str) -> Option<String> {
     fs::read_to_string(p).ok().map(|s| s.trim().to_string())
 }
 
+/// Contents of `/proc/kallsyms`. Addresses are zero unless the reader may
+/// see them (root with `kernel.kptr_restrict` < 2).
+pub fn kallsyms() -> std::io::Result<String> {
+    std::fs::read_to_string("/proc/kallsyms")
+}
+
+/// Contents of ftrace's `enabled_functions` (tracefs, root only). `None`
+/// if tracefs is not mounted or not readable.
+pub fn ftrace_enabled_functions() -> Option<std::io::Result<String>> {
+    for p in ["/sys/kernel/tracing/enabled_functions", "/sys/kernel/debug/tracing/enabled_functions"] {
+        match std::fs::read_to_string(p) {
+            Ok(s) => return Some(Ok(s)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Some(Err(e)),
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

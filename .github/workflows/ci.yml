@@ -46,8 +46,9 @@ jobs:
           path: target/x86_64-unknown-linux-musl/release/grabsec
 
   simulate-linux:
-    # Userland rootkit simulation (libprocesshider technique) inside a
-    # throwaway container: /etc/ld.so.preload never touches the runner.
+    # Rootkit simulations: userland (libprocesshider technique) inside a
+    # throwaway container, so /etc/ld.so.preload never touches the runner;
+    # eBPF/ftrace on the runner itself (kernel objects are removed again).
     needs: test-linux
     runs-on: ubuntu-latest
     steps:
@@ -57,7 +58,10 @@ jobs:
           name: grabsec-x86_64-linux-musl
           path: bin
       - run: chmod +x bin/grabsec
-      - run: tests/simulation/run-in-docker.sh bin/grabsec
+      - name: userland rootkit simulation (container)
+        run: tests/simulation/run-in-docker.sh bin/grabsec
+      - name: eBPF and ftrace simulation (the runner VM is disposable)
+        run: sudo GRABSEC_SIM_DISPOSABLE=yes tests/simulation/ebpf-scenario.sh bin/grabsec tests/simulation
 
   test-windows:
     runs-on: windows-latest

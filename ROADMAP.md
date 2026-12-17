@@ -24,7 +24,8 @@ Stand: v0.3.0. Die Reihenfolge der Phasen spiegelt das Verhältnis von Nutzen zu
 - [x] Windows: Authenticode- und Katalogsignaturen (WinVerifyTrust, offline) für laufende Binaries und Autostart-Ziele
 - [ ] **RPM-Integrität** (rpmdb, sqlite) für RHEL/Fedora/SUSE; `apk` für Alpine
 - [ ] Windows: Prozess-Kommandozeilen (PEB), WMI-Event-Subscriptions, geplante Aufgaben über die COM-API, Treiberliste vs. geladene Module
-- [ ] Linux: eBPF-Programme und -Maps (`bpftool`-Äquivalent über `bpf(2)`), `/proc/kallsyms`-Plausibilität, Kernel-Lockdown- und Secure-Boot-Status, aktives nftables-Regelwerk über netlink
+- [x] Linux: eBPF-Programme (`bpftool`-Äquivalent über `bpf(2)`, Helper-Analyse, versteckte Programme), `/proc/kallsyms`-Plausibilität, ftrace-Hooks
+- [ ] Linux: eBPF-Maps, Kernel-Lockdown- und Secure-Boot-Status, aktives nftables-Regelwerk über netlink
 - [ ] FreeBSD: native Socketliste über `sysctl net.inet.*.pcblist`, `kldstat`-Cross-View, `freebsd-update IDS`-Integration
 - [ ] OpenBSD/NetBSD: `kinfo_proc`-Varianten, pledge/unveil-Status
 - [ ] macOS als eigene Plattform: launchd-Plists, TCC, SIP-Status, Codesignatur

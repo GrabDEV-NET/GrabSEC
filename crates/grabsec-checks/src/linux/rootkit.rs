@@ -8,7 +8,11 @@
 //! * kernel modules unlinked from the module list but still in sysfs,
 //! * listening sockets hidden from /proc/net but visible via netlink,
 //! * known rootkit files, including files hidden from directory listings,
-//! * suspicious kernel taint and LD_PRELOAD in process environments.
+//! * suspicious kernel taint and LD_PRELOAD in process environments,
+//! * module symbols in /proc/kallsyms of modules missing from the module
+//!   list, and symbol names of public rootkits,
+//! * ftrace callbacks owned by modules on syscalls and functions rootkits
+//!   hook to hide things (/sys/kernel/tracing/enabled_functions).
 //!
 //! What it cannot reliably find: a kernel rootkit that hooks *all* views
 //! consistently (PID lookup, sysfs, netlink), modifies the syscall table or
@@ -26,6 +30,10 @@ use grabsec_core::{
     SocketProto, SocketState,
 };
 use grabsec_platform::linux::{kernel, netlink, procfs};
+use grabsec_platform::parsers_kernel::{
+    KNOWN_ROOTKIT_MODULES, is_sensitive_hook_target, kallsyms_modules, parse_enabled_functions, parse_kallsyms_line,
+    rootkit_symbol_marker,
+};
 
 use crate::resources::Resources;
 
@@ -207,6 +215,129 @@ impl LinuxRootkit {
         }
     }
 
+    /// /proc/kallsyms as a third view of loaded modules, plus symbol names
+    /// that public rootkits leave behind.
+    fn kallsyms_view(&self, out: &mut ModuleOutput) {
+        let Ok(syms) = kernel::kallsyms() else {
+            out.limit("/proc/kallsyms not readable");
+            return;
+        };
+        if let Ok(listed) = kernel::proc_modules() {
+            // re-read the module list before reporting: modules come and go
+            let in_syms = kallsyms_modules(&syms);
+            let missing: Vec<&String> = in_syms.iter().filter(|m| !listed.contains(*m)).collect();
+            let relisted = if missing.is_empty() { listed } else { kernel::proc_modules().unwrap_or(listed) };
+            for m in missing.into_iter().filter(|m| !relisted.contains(*m)) {
+                out.push(
+                    f(
+                        "LNX-RK-011",
+                        Severity::Critical,
+                        AnalysisKind::Dynamic,
+                        format!("Kernel module '{m}' has symbols but is hidden from the module list"),
+                    )
+                    .location("/proc/kallsyms")
+                    .reason(
+                        "/proc/kallsyms lists symbols of this module, but /proc/modules (lsmod) does not \
+                         list the module. Rootkits that only filter the module list leave their symbols \
+                         behind.",
+                    )
+                    .evidence("module", m)
+                    .recommendation("Acquire a memory image for analysis; do not trust this kernel."),
+                );
+            }
+        }
+        let mut reported = std::collections::BTreeSet::new();
+        for e in syms.lines().filter_map(parse_kallsyms_line) {
+            let Some(module) = e.module.as_deref() else { continue };
+            if KNOWN_ROOTKIT_MODULES.contains(&module) && reported.insert(module.to_string()) {
+                out.push(
+                    f(
+                        "LNX-RK-012",
+                        Severity::Critical,
+                        AnalysisKind::Dynamic,
+                        format!("Known rootkit module '{module}' loaded"),
+                    )
+                    .location("/proc/kallsyms")
+                    .reason("A kernel module with the name of a public rootkit owns kernel symbols.")
+                    .evidence("module", module)
+                    .recommendation("Acquire a memory image for analysis; rebuild the host from trusted media."),
+                );
+            } else if let Some(marker) = rootkit_symbol_marker(&e)
+                && reported.insert(format!("{module}:{}", e.name))
+                && reported.iter().filter(|r| r.starts_with(&format!("{module}:"))).count() <= 5
+            {
+                out.push(
+                    f(
+                        "LNX-RK-012",
+                        Severity::High,
+                        AnalysisKind::Dynamic,
+                        format!("Rootkit-style symbol '{}' in module '{module}'", e.name),
+                    )
+                    .location("/proc/kallsyms")
+                    .reason(format!(
+                        "The symbol name contains '{marker}', a name used by public rootkits and the \
+                         ftrace hooking code they share. Legitimate drivers rarely use such names."
+                    ))
+                    .evidence("module", module)
+                    .evidence("symbol", &e.name)
+                    .recommendation("Check where the module comes from (modinfo, package ownership)."),
+                );
+            }
+        }
+    }
+
+    /// Functions with ftrace callbacks: a module hooking getdents, kill or
+    /// the /proc/net seq_show functions is how modern LKM rootkits hide.
+    fn ftrace_hooks(&self, ctx: &ScanContext<'_>, out: &mut ModuleOutput) {
+        let text = match kernel::ftrace_enabled_functions() {
+            None => {
+                out.limit("tracefs not mounted: ftrace hooks not checked");
+                return;
+            }
+            Some(Err(_)) => {
+                if ctx.is_elevated() {
+                    out.limit("ftrace enabled_functions not readable");
+                }
+                return;
+            }
+            Some(Ok(t)) => t,
+        };
+        for hook in parse_enabled_functions(&text) {
+            out.inspected += 1;
+            if !is_sensitive_hook_target(&hook.function) {
+                continue;
+            }
+            let livepatch = hook.record.contains("klp_")
+                || hook.owner_module.as_deref().is_some_and(|m| m.starts_with("livepatch"));
+            if livepatch {
+                continue;
+            }
+            let (sev, who) = match &hook.owner_module {
+                Some(m) => (Severity::High, format!("a callback in kernel module '{m}'")),
+                None => (Severity::Medium, "a kprobe or eBPF trampoline".to_string()),
+            };
+            out.push(
+                f(
+                    "LNX-RK-013",
+                    sev,
+                    AnalysisKind::Dynamic,
+                    format!("Kernel function {} is hooked via ftrace", hook.function),
+                )
+                .location("/sys/kernel/tracing/enabled_functions")
+                .reason(format!(
+                    "{} is intercepted by {who}. Rootkits hook exactly these functions to hide processes, \
+                         files, modules or connections. Tracing and security tools (bpftrace, Tetragon, \
+                         Falco's modern probe, perf) can cause this too while they run.",
+                    hook.function
+                ))
+                .evidence("function", &hook.function)
+                .evidence_opt("module", hook.owner_module.as_ref())
+                .evidence("record", &hook.record)
+                .recommendation("Identify the owner of the hook; unexplained module hooks mean a compromised kernel."),
+            );
+        }
+    }
+
     fn hidden_listeners(&self, out: &mut ModuleOutput) {
         let nl = match netlink::inet_sockets() {
             Ok(v) => v,
@@ -346,7 +477,7 @@ impl CheckModule for LinuxRootkit {
         "linux-rootkit"
     }
     fn description(&self) -> &'static str {
-        "Cross-view rootkit detection: hidden PIDs, ps vs /proc, hidden kernel modules, hidden listeners (netlink vs /proc/net), artefacts, taint, LD_PRELOAD"
+        "Cross-view rootkit detection: hidden PIDs, ps vs /proc, hidden kernel modules (sysfs, kallsyms), rootkit symbols, ftrace hooks, hidden listeners (netlink vs /proc/net), artefacts, taint, LD_PRELOAD"
     }
     fn category(&self) -> Category {
         Category::Rootkit
@@ -366,6 +497,8 @@ impl CheckModule for LinuxRootkit {
         self.hidden_processes(ctx, &mut out);
         self.userland_view(&mut out);
         self.kernel_modules(&mut out);
+        self.kallsyms_view(&mut out);
+        self.ftrace_hooks(ctx, &mut out);
         self.hidden_listeners(&mut out);
         self.artifacts(&mut out);
         self.preload_env(ctx, &mut out);

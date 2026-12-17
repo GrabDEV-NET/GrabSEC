@@ -28,7 +28,8 @@ Rust kompiliert zu einem einzigen, statisch gelinkten Binary ohne Laufzeitumgebu
 | Integrität gegen Paket-Prüfsummen (dpkg) | `linux-pkg-integrity` | statisch | ✅ | – | – |
 | Prozesse: gelöschte/fileless Binaries, Ausführung aus Temp, Masquerading, verdächtige Kommandozeilen, Signaturprüfung laufender Binaries | `processes` | dynamisch | ✅ | ✅ | ✅¹ |
 | Netzwerk: Listener, verdächtige Ports, IOC-IPs, Raw/Packet-Sockets (BPFDoor-Muster) | `network` | dynamisch | ✅ | ✅ | ✅¹ |
-| Rootkits: versteckte PIDs (Listing vs. Direktzugriff), `ps` vs. `/proc`, versteckte Kernel-Module, versteckte Ports (netlink vs. `/proc/net`), Artefakte, versteckte Dateien, Kernel-Taint | `linux-rootkit` | dynamisch | ✅ | – | – |
+| Rootkits: versteckte PIDs (Listing vs. Direktzugriff), `ps` vs. `/proc`, versteckte Kernel-Module (sysfs, kallsyms), Rootkit-Symbole, ftrace-Hooks auf kritische Funktionen, versteckte Ports (netlink vs. `/proc/net`), Artefakte, versteckte Dateien, Kernel-Taint | `linux-rootkit` | dynamisch | ✅ | – | – |
+| eBPF: Inventar geladener Programme, riskante Helper (`bpf_probe_write_user`, `bpf_override_return`, `bpf_send_signal`), Tracing- und Paketpfad-Programme, vor `bpf(2)` versteckte Programme | `linux-ebpf` | dynamisch | ✅ | – | – |
 | Rootkits: versteckte Prozesse (Toolhelp-Snapshot vs. PID-Brute-Force / DKOM) | `windows-rootkit` | dynamisch | – | ✅ | – |
 | Rootkits: versteckte Prozesse (`kern.proc` Liste vs. PID-Abfrage vs. `ps`) | `bsd-rootkit` | dynamisch | – | – | ✅² |
 | Speicherforensik: memfd/gelöschte/Temp-Mappings, RWX-Regionen, mit `--deep` YARA im Prozessspeicher | `linux-memory` | dynamisch | ✅ | – | – |
@@ -167,6 +168,8 @@ Rootkit-Simulation (Userland, Technik von libprocesshider): `tests/simulation/` 
 cargo build --release --target x86_64-unknown-linux-musl
 tests/simulation/run-in-docker.sh target/x86_64-unknown-linux-musl/release/grabsec
 ```
+
+Kernel-Simulation (eBPF und ftrace): `tests/simulation/ebpf-scenario.sh` lädt ein nie angehängtes eBPF-Programm, das `bpf_probe_write_user` aufruft, und setzt einen kprobe auf `getdents64`. GrabSEC muss LNX-BPF-001 mit dem ladenden Prozess und LNX-RK-013 melden. Beides wird am Ende wieder entfernt. Das Skript braucht root auf einer Wegwerf-VM (in der CI der Runner) und startet nur mit `GRABSEC_SIM_DISPOSABLE=yes`.
 
 ## Nutzung
 
@@ -364,7 +367,7 @@ GrabSEC erkennt beim Start, ob es als root bzw. als erhöhter Administrator läu
 
 **Was GrabSEC nicht oder nur eingeschränkt erkennt:**
 
-- **Kernel-Rootkits, die alle Sichten konsistent fälschen.** Wer Syscall-Tabelle, PID-Lookup, sysfs und netlink gleichzeitig manipuliert, ist aus dem Userspace grundsätzlich nicht sicher nachweisbar. Dasselbe gilt für eBPF-Rootkits, Hypervisor- und Firmware-Implantate. Dafür braucht es Offline-Forensik: von vertrauenswürdigem Medium booten, RAM-Abbild mit Volatility auswerten.
+- **Kernel-Rootkits, die alle Sichten konsistent fälschen.** Wer Syscall-Tabelle, PID-Lookup, sysfs und netlink gleichzeitig manipuliert, ist aus dem Userspace grundsätzlich nicht sicher nachweisbar. Hypervisor- und Firmware-Implantate ebenso. eBPF-Rootkits erkennt `linux-ebpf` an ihren Helpern und Hooks, aber nur solange sie nicht auch die Prüfungen selbst fälschen. Dafür braucht es Offline-Forensik: von vertrauenswürdigem Medium booten, RAM-Abbild mit Volatility auswerten.
 - **Die Integrität der Syscall-Tabelle** lässt sich aus dem Userspace nicht prüfen.
 - **Unbekannte Malware.** Ohne passende Signatur bleiben nur Heuristiken. Die Erkennung hängt direkt davon ab, wie **aktuell die Hash-Listen und Regeln** sind; eingebaut ist nur der EICAR-Testeintrag plus einige breite Heuristik-Regeln.
 - **Paket-Prüfsummen und lokale Baselines** liegen auf derselben Platte. Ein Angreifer mit root kann sie mitfälschen. Baselines deshalb extern aufbewahren.

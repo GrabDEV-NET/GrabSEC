@@ -45,6 +45,15 @@ Stabile `rule_id`s für Unterdrückungslisten, SIEM-Regeln und Dokumentation. Di
 | LNX-RK-008 | linux-rootkit | stat | critical | Datei existiert, fehlt aber im Verzeichnislisting |
 | LNX-RK-009 | linux-rootkit | stat | medium | reguläre Datei in `/dev` |
 | LNX-RK-010 | linux-rootkit | dyn | medium | `LD_PRELOAD` in Prozessumgebung |
+| LNX-RK-011 | linux-rootkit | dyn | critical | Modul hat Symbole in `/proc/kallsyms`, fehlt aber in `/proc/modules` |
+| LNX-RK-012 | linux-rootkit | dyn | high/critical | Symbolname öffentlicher Rootkits in einem Modul (critical bei bekanntem Rootkit-Modulnamen) |
+| LNX-RK-013 | linux-rootkit | dyn | medium/high | ftrace-Hook auf Syscall/Funktion, die Rootkits zum Verstecken nutzen (high, wenn ein Modul den Callback stellt) |
+| LNX-BPF-000 | linux-ebpf | dyn | info | geladenes eBPF-Programm (Inventar mit Typ, Lader-UID, haltenden Prozessen) |
+| LNX-BPF-001 | linux-ebpf | dyn | high | eBPF-Programm ruft `bpf_probe_write_user` auf |
+| LNX-BPF-002 | linux-ebpf | dyn | medium | eBPF-Programm ruft `bpf_override_return` auf |
+| LNX-BPF-003 | linux-ebpf | dyn | low | eBPF-Programm sendet Signale (`bpf_send_signal`) |
+| LNX-BPF-004 | linux-ebpf | dyn | high | eBPF-Programm in Benutzung, aber vor der `bpf(2)`-Aufzählung versteckt |
+| LNX-BPF-005 | linux-ebpf | dyn | low | Tracing- (kprobe, tracepoint, fentry, LSM) oder Paketpfad-Programm (XDP, TC) geladen |
 | MEM-001 | linux-memory | dyn | high | ausführbarer memfd-Bereich |
 | MEM-002 | linux-memory | dyn | low/high | ausführbares Mapping einer gelöschten Datei |
 | MEM-003 | linux-memory | dyn | high | ausführbares Mapping aus Temp-Verzeichnis |

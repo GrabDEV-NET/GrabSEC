@@ -6,6 +6,9 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ### Neu
 - Windows: Signaturprüfung mit `WinVerifyTrust`, erst eingebettete Authenticode-Signatur, dann Systemkataloge. Strikt offline (keine Sperrlisten- oder URL-Abfragen). Neue Regeln SIG-001 (Signatur passt nicht zum Inhalt), SIG-002 (Zertifikat nicht vertrauenswürdig, high bei widerrufen) und PERS-005 (unsigniertes Autostart-Ziel). Prozessfunde enthalten die Signatur als Evidenz.
+- Linux: neues Modul `linux-ebpf` (braucht root). Inventar aller geladenen eBPF-Programme über `bpf(2)` mit Typ, Lader-UID und haltenden Prozessen; Helper-Analyse der übersetzten Instruktionen über `/proc/kallsyms` (LNX-BPF-001 `bpf_probe_write_user`, -002 `bpf_override_return`, -003 `bpf_send_signal`); Tracing- und Paketpfad-Programme (LNX-BPF-005); Cross-View gegen `/proc/*/fdinfo` und BPF-Links für versteckte Programme (LNX-BPF-004).
+- Linux: `linux-rootkit` nutzt `/proc/kallsyms` als dritte Sicht auf Kernel-Module (LNX-RK-011), erkennt Symbolnamen öffentlicher Rootkits (LNX-RK-012) und ftrace-Hooks auf Funktionen wie `getdents64`, `kill` oder `tcp4_seq_show` (LNX-RK-013).
+- CI-Simulation für eBPF und ftrace (`tests/simulation/ebpf-scenario.sh`).
 - Integrationstest mit Userland-Rootkit-Simulation (`tests/simulation/`, Technik von libprocesshider) in einem Wegwerf-Container; läuft in der CI als Job `simulate-linux`.
 
 ### Geändert
