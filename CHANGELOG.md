@@ -15,6 +15,7 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 - Integrationstest mit Userland-Rootkit-Simulation (`tests/simulation/`, Technik von libprocesshider) in einem Wegwerf-Container; läuft in der CI als Job `simulate-linux`.
 
 ### Behoben
+- Dateiscans: überlappende `--path`-Angaben (z. B. `/home` und `/home/user/samples`) wurden doppelt gescannt und jeder Fund doppelt gemeldet. Verschachtelte und doppelte Wurzeln werden jetzt zusammengefasst.
 - Hash-Listen: CSV-Dateien mit Kopfzeile und Label-Spalte wurden zeilenweise als „bösartig“ übernommen, auch Goodware-Zeilen (kritischer Fehlalarm „Known malicious file: Goodware …“). Threat-Namen aus Klartextzeilen werden auf 120 Zeichen gekürzt.
 
 ### Geändert

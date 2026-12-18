@@ -81,9 +81,44 @@ impl<'a> ScanContext<'a> {
     /// Paths for file scans: user supplied or platform defaults.
     pub fn file_scan_paths(&self) -> Vec<PathBuf> {
         if self.config.scan_paths.is_empty() {
-            self.platform.default_scan_paths()
+            disjoint_roots(self.platform.default_scan_paths())
         } else {
-            self.config.scan_paths.clone()
+            disjoint_roots(self.config.scan_paths.clone())
         }
+    }
+}
+
+/// Remove duplicate roots and roots inside another root (`/home` and
+/// `/home/user/x`), so overlapping `--path` options do not scan and report
+/// the same files twice. Paths are compared canonicalised; the given
+/// spelling is kept for walking and reporting.
+pub fn disjoint_roots(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let canon: Vec<PathBuf> = paths.iter().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())).collect();
+    let mut order: Vec<usize> = (0..paths.len()).collect();
+    // outer paths first; stable, so of two equal roots the first given wins
+    order.sort_by_key(|&i| canon[i].components().count());
+    let mut keep = vec![false; paths.len()];
+    for (n, &i) in order.iter().enumerate() {
+        keep[i] = !order[..n].iter().any(|&j| keep[j] && canon[i].starts_with(&canon[j]));
+    }
+    // the order given on the command line is kept
+    paths.into_iter().zip(keep).filter_map(|(p, k)| k.then_some(p)).collect()
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_roots_are_merged() {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = dir.path().to_path_buf();
+        let inner = outer.join("a/b");
+        std::fs::create_dir_all(&inner).unwrap();
+        let other = PathBuf::from("/does-not-exist-grabsec");
+        let roots =
+            disjoint_roots(vec![inner.clone(), outer.clone(), outer.join("a/../a/b"), other.clone(), outer.clone()]);
+        assert_eq!(roots, vec![outer, other]);
+        assert_eq!(disjoint_roots(vec![inner.clone()]), vec![inner]);
     }
 }
