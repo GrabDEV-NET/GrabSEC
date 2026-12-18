@@ -89,6 +89,11 @@ impl Resources {
 
         for p in &opts.hash_paths {
             match r.hashdb.load_path(p) {
+                Ok(st) if st.added == 0 && st.not_listed > 0 => r.warnings.push(format!(
+                    "{}: all {} rows are labelled benign or unlabelled, nothing listed",
+                    p.display(),
+                    st.not_listed
+                )),
                 Ok(st) if st.added == 0 => r.warnings.push(format!("{}: no hashes found", p.display())),
                 Ok(_) => {}
                 Err(e) => r.warnings.push(format!("hash list {e}")),

@@ -110,9 +110,99 @@ impl FeedHeader {
     }
 }
 
+/// Generic labelled table with a header row, as used by research datasets
+/// (`sha256,category,binary_label,…`). Rows whose label says benign
+/// (goodware, benign, clean, 0, …) are not threat entries and are skipped,
+/// as are rows without a label: a hash list must only list bad files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableHeader {
+    sep: char,
+    hash: usize,
+    label: Option<(usize, String)>,
+    name: Option<usize>,
+}
+
+/// What a table row means for the hash database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TableRow {
+    /// A known-bad hash with an optional threat name.
+    Bad(String, Option<String>),
+    /// Labelled benign or unlabelled: must not be listed.
+    NotBad,
+    /// No usable hash in this row.
+    Invalid,
+}
+
+const HASH_COLUMNS: &[&str] = &["sha256", "sha256_hash", "sha1", "sha1_hash", "md5", "md5_hash", "hash", "file_hash"];
+const LABEL_COLUMNS: &[&str] =
+    &["binary_label", "label", "classification", "class", "is_malware", "malicious", "verdict", "type"];
+const NAME_COLUMNS: &[&str] =
+    &["malware_family", "family", "signature", "malware", "threat", "threat_name", "category", "malware_type"];
+const BENIGN_LABELS: &[&str] =
+    &["goodware", "benign", "clean", "legit", "legitimate", "whitelist", "safe", "0", "false", "no", "none", "n/a"];
+
+impl TableHeader {
+    /// Detect a header row: a line without a hash that names a hash column.
+    pub fn detect(line: &str) -> Option<TableHeader> {
+        let line = line.trim().trim_start_matches('\u{feff}');
+        let sep = [',', ';', '\t'].into_iter().max_by_key(|&c| line.matches(c).count())?;
+        let cols: Vec<String> = split_delim(line, sep).into_iter().map(|c| c.to_ascii_lowercase()).collect();
+        let find = |names: &[&str]| names.iter().find_map(|n| cols.iter().position(|c| c == n));
+        let hash = find(HASH_COLUMNS)?;
+        let label = find(LABEL_COLUMNS).map(|i| (i, cols[i].clone()));
+        let name = find(NAME_COLUMNS).filter(|&i| Some(i) != label.as_ref().map(|l| l.0));
+        Some(TableHeader { sep, hash, label, name })
+    }
+
+    /// A header that names neither a label nor a threat name column adds
+    /// nothing over plain parsing (which keeps the rest of the row as name).
+    pub fn is_informative(&self) -> bool {
+        self.label.is_some() || self.name.is_some()
+    }
+
+    pub fn row(&self, line: &str) -> TableRow {
+        // feature tables have thousands of columns: stop after the last one used
+        let last = [Some(self.hash), self.label.as_ref().map(|l| l.0), self.name].into_iter().flatten().max();
+        let row = split_delim_n(line, self.sep, last.unwrap_or(0) + 1);
+        let get = |i: usize| row.get(i).map(|v| v.trim()).filter(|v| !v.is_empty());
+        let Some(hash) = get(self.hash).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit())) else {
+            return TableRow::Invalid;
+        };
+        let name = get_name(self.name.and_then(get));
+        match &self.label {
+            None => TableRow::Bad(hash.to_string(), name),
+            Some((i, col)) => match get(*i) {
+                None => TableRow::NotBad,
+                Some(v) if BENIGN_LABELS.iter().any(|b| v.eq_ignore_ascii_case(b)) => TableRow::NotBad,
+                Some(v) => {
+                    let name = name.or_else(|| {
+                        let generic = ["malware", "malicious", "1", "true", "yes"];
+                        (!generic.iter().any(|g| v.eq_ignore_ascii_case(g))).then(|| format!("{col} {v}"))
+                    });
+                    TableRow::Bad(hash.to_string(), name)
+                }
+            },
+        }
+    }
+}
+
+fn get_name(v: Option<&str>) -> Option<String> {
+    v.filter(|v| !BENIGN_LABELS.iter().any(|b| v.eq_ignore_ascii_case(b))).map(String::from)
+}
+
 /// Split one CSV line: quoted fields (`""` escapes a quote), commas as
 /// separators, whitespace around fields ignored.
 pub fn split_csv(line: &str) -> Vec<String> {
+    split_delim(line, ',')
+}
+
+/// [`split_csv`] with another separator (`;`, tab).
+pub fn split_delim(line: &str, sep: char) -> Vec<String> {
+    split_delim_n(line, sep, usize::MAX)
+}
+
+/// [`split_delim`] returning at most the first `max` fields.
+fn split_delim_n(line: &str, sep: char, max: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut chars = line.chars().peekable();
@@ -134,8 +224,11 @@ pub fn split_csv(line: &str) -> Vec<String> {
             in_quotes = true;
             quoted = true;
             cur.clear();
-        } else if c == ',' {
+        } else if c == sep {
             out.push(if quoted { std::mem::take(&mut cur) } else { std::mem::take(&mut cur).trim().to_string() });
+            if out.len() >= max {
+                return out;
+            }
             quoted = false;
         } else if !quoted {
             cur.push(c);
@@ -153,10 +246,34 @@ mod tests {
     const FOX_HEADER: &str = r#"# "first_seen_utc","ioc_id","ioc_value","ioc_type","threat_type","fk_malware","malware_alias","malware_printable","last_seen_utc","confidence_level","is_compromised","reference","tags","anonymous","reporter""#;
 
     #[test]
+    fn labelled_tables() {
+        let h = TableHeader::detect("sha256,category,binary_label,split").unwrap();
+        let a = "a".repeat(64);
+        assert_eq!(h.row(&format!("{a},Goodware,Goodware,train")), TableRow::NotBad);
+        assert_eq!(h.row(&format!("{a},Trojan,Malware,test")), TableRow::Bad(a.clone(), Some("Trojan".into())));
+        assert_eq!(h.row(&format!("{a},,,test")), TableRow::NotBad);
+        assert_eq!(h.row("xyz,Trojan,Malware,test"), TableRow::Invalid);
+        // numeric class labels, 0 = benign, feature columns ignored
+        let h = TableHeader::detect("SHA256;Type;kernel32.dll;user32.dll").unwrap();
+        assert_eq!(h.row(&format!("{a};0;1;0")), TableRow::NotBad);
+        assert_eq!(h.row(&format!("{a};3;1;1")), TableRow::Bad(a.clone(), Some("type 3".into())));
+        // plain 0/1 label with a family column
+        let h = TableHeader::detect("sample,sha256,malware_family,label").unwrap();
+        assert_eq!(h.row(&format!("x,{a},none,1")), TableRow::Bad(a.clone(), None));
+        assert_eq!(h.row(&format!("x,{a},Emotet,malicious")), TableRow::Bad(a.clone(), Some("Emotet".into())));
+        // no label column: every row is a bad hash
+        let h = TableHeader::detect("hash,name").unwrap();
+        assert!(!h.is_informative());
+        assert_eq!(h.row(&format!("{a},x")), TableRow::Bad(a, None));
+        assert!(TableHeader::detect("first,second").is_none());
+    }
+
+    #[test]
     fn csv_splitting() {
         assert_eq!(split_csv(r#""a", "b, c", "d ""q""""#), ["a", "b, c", r#"d "q""#]);
         assert_eq!(split_csv("x, y ,z"), ["x", "y", "z"]);
         assert_eq!(split_csv(r#""", "e""#), ["", "e"]);
+        assert_eq!(split_delim_n("a;b;c;d", ';', 2), ["a", "b"]);
     }
 
     #[test]

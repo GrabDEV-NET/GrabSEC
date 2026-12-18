@@ -19,7 +19,25 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::feeds::FeedHeader;
+use crate::feeds::{FeedHeader, TableHeader, TableRow};
+
+/// Format of the file being loaded, decided by its first lines.
+#[derive(Debug, Default)]
+enum Format {
+    /// Nothing but comments seen yet.
+    #[default]
+    Unknown,
+    /// abuse.ch export (header comment).
+    Feed(FeedHeader),
+    /// Labelled table with a header row.
+    Table(TableHeader),
+    /// One hash per line, optional name after it.
+    Plain,
+}
+
+/// Threat names from plain lines are cut here: a wide feature table
+/// without a recognised header must not turn into megabyte-long names.
+const MAX_NAME_LEN: usize = 120;
 use crate::hashing::{FileHashes, Wanted};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
@@ -96,6 +114,27 @@ fn decode_hex<const N: usize>(hex: &str) -> Option<[u8; N]> {
 pub struct LoadStats {
     pub added: usize,
     pub skipped_lines: usize,
+    /// Rows of a labelled table marked benign or unlabelled.
+    pub not_listed: usize,
+}
+
+/// First hex digest of a plain line and the rest of the line as name.
+fn plain_hash(line: &str) -> Option<(String, Option<String>)> {
+    let fields: Vec<&str> =
+        line.split([';', ',', '\t', ' ']).map(|f| f.trim().trim_matches('"')).filter(|f| !f.is_empty()).collect();
+    let i = fields
+        .iter()
+        .position(|f| HashKind::from_len(f.len()).is_some() && f.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let mut name = fields[i + 1..].join(" ");
+    if name.len() > MAX_NAME_LEN {
+        let mut cut = MAX_NAME_LEN;
+        while !name.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        name.truncate(cut);
+        name.push('…');
+    }
+    Some((fields[i].to_string(), (!name.is_empty()).then_some(name)))
 }
 
 impl HashDb {
@@ -149,9 +188,9 @@ impl HashDb {
     /// counted, not treated as errors (feeds often carry headers).
     pub fn load_str(&mut self, text: &str, source: &str) -> LoadStats {
         let mut st = LoadStats::default();
-        let mut feed: Option<FeedHeader> = None;
+        let mut fmt = Format::Unknown;
         for line in text.lines() {
-            self.load_line(line, source, &mut feed, &mut st);
+            self.load_line(line, source, &mut fmt, &mut st);
         }
         st
     }
@@ -161,7 +200,7 @@ impl HashDb {
         let source = path.display().to_string();
         let mut reader = BufReader::with_capacity(1 << 20, fs::File::open(path)?);
         let mut st = LoadStats::default();
-        let mut feed: Option<FeedHeader> = None;
+        let mut fmt = Format::Unknown;
         let mut buf = Vec::new();
         loop {
             buf.clear();
@@ -169,43 +208,53 @@ impl HashDb {
                 return Ok(st);
             }
             let line = String::from_utf8_lossy(&buf);
-            self.load_line(&line, &source, &mut feed, &mut st);
+            self.load_line(&line, &source, &mut fmt, &mut st);
         }
     }
 
-    fn load_line(&mut self, raw: &str, source: &str, feed: &mut Option<FeedHeader>, st: &mut LoadStats) {
+    fn load_line(&mut self, raw: &str, source: &str, fmt: &mut Format, st: &mut LoadStats) {
         let line = raw.trim();
         if line.starts_with('#') {
-            if let Some(h) = FeedHeader::detect(line) {
-                *feed = Some(h);
+            if matches!(fmt, Format::Unknown | Format::Plain)
+                && let Some(h) = FeedHeader::detect(line)
+            {
+                *fmt = Format::Feed(h);
             }
             return;
         }
         if line.is_empty() || line.starts_with("//") {
             return;
         }
-        if let Some(h) = feed {
-            match h.hash_entry(line) {
-                Some((hash, name)) if self.insert(&hash, Some(&name), source) => st.added += 1,
-                _ => st.skipped_lines += 1,
-            }
-            return;
-        }
-        let fields: Vec<&str> =
-            line.split([';', ',', '\t', ' ']).map(|f| f.trim().trim_matches('"')).filter(|f| !f.is_empty()).collect();
-        let hash_idx = fields
-            .iter()
-            .position(|f| HashKind::from_len(f.len()).is_some() && f.bytes().all(|b| b.is_ascii_hexdigit()));
-        match hash_idx {
-            Some(i) => {
-                let name = if fields.len() > i + 1 { Some(fields[i + 1..].join(" ")) } else { None };
-                if self.insert(fields[i], name.as_deref(), source) {
-                    st.added += 1;
-                } else {
-                    st.skipped_lines += 1;
+        if matches!(fmt, Format::Unknown) {
+            let header = if plain_hash(line).is_none() { TableHeader::detect(line) } else { None };
+            match header {
+                Some(h) if h.is_informative() => return *fmt = Format::Table(h),
+                Some(_) => {
+                    *fmt = Format::Plain;
+                    return st.skipped_lines += 1;
                 }
+                None => *fmt = Format::Plain,
             }
-            None => st.skipped_lines += 1,
+        }
+        let (hash, name) = match fmt {
+            Format::Feed(h) => match h.hash_entry(line) {
+                Some((hash, name)) => (hash, Some(name)),
+                None => return st.skipped_lines += 1,
+            },
+            Format::Table(h) => match h.row(line) {
+                TableRow::Bad(hash, name) => (hash, name),
+                TableRow::NotBad => return st.not_listed += 1,
+                TableRow::Invalid => return st.skipped_lines += 1,
+            },
+            _ => match plain_hash(line) {
+                Some(entry) => entry,
+                None => return st.skipped_lines += 1,
+            },
+        };
+        if self.insert(&hash, name.as_deref(), source) {
+            st.added += 1;
+        } else {
+            st.skipped_lines += 1;
         }
     }
 
@@ -228,6 +277,7 @@ impl HashDb {
                 let st = self.load_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
                 total.added += st.added;
                 total.skipped_lines += st.skipped_lines;
+                total.not_listed += st.not_listed;
             }
             Ok(total)
         } else {
@@ -298,6 +348,29 @@ mod tests {
         assert_eq!(db.wanted(), Wanted::SHA256);
         let h = FileHashes { sha256: Some("a".repeat(64)), ..Default::default() };
         assert_eq!(db.lookup(&h).unwrap().name.as_deref(), Some("AgentTesla (MalwareBazaar, exe)"));
+    }
+
+    #[test]
+    fn labelled_dataset_skips_goodware() {
+        let mut db = HashDb::new();
+        let (good, bad) = ("a".repeat(64), "b".repeat(64));
+        let text = format!(
+            "sha256,category,binary_label,split\n{good},Goodware,Goodware,train\n{bad},Trojan,Malware,test\nnot-a-hash,Trojan,Malware,test\n"
+        );
+        let st = db.load_str(&text, "manifest");
+        assert_eq!((st.added, st.not_listed, st.skipped_lines), (1, 1, 1));
+        let lookup = |h: &str| db.lookup(&FileHashes { sha256: Some(h.to_string()), ..Default::default() });
+        assert!(lookup(&good).is_none());
+        assert_eq!(lookup(&bad).unwrap().name.as_deref(), Some("Trojan"));
+    }
+
+    #[test]
+    fn long_plain_names_are_cut() {
+        let mut db = HashDb::new();
+        let line = format!("{},{}", "c".repeat(64), "0,1,".repeat(500));
+        db.load_str(&line, "wide");
+        let hit = db.lookup(&FileHashes { sha256: Some("c".repeat(64)), ..Default::default() }).unwrap();
+        assert!(hit.name.unwrap().chars().count() <= MAX_NAME_LEN + 1);
     }
 
     #[test]

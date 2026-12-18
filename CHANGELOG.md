@@ -7,11 +7,15 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 ### Neu
 - Windows: Signaturprüfung mit `WinVerifyTrust`, erst eingebettete Authenticode-Signatur, dann Systemkataloge. Strikt offline (keine Sperrlisten- oder URL-Abfragen). Neue Regeln SIG-001 (Signatur passt nicht zum Inhalt), SIG-002 (Zertifikat nicht vertrauenswürdig, high bei widerrufen) und PERS-005 (unsigniertes Autostart-Ziel). Prozessfunde enthalten die Signatur als Evidenz.
 - abuse.ch-Feeds: MalwareBazaar- und ThreatFox-CSV-Exporte werden an der Kopfzeile erkannt und mit echtem CSV-Parser gelesen (Dateinamen mit Kommas, Familie als Fundname). ThreatFox-`ip:port`-IOCs funktionieren mit `--ioc-ips`, inklusive Familie, Port und Confidence in der Begründung.
+- Hash-Listen: gelabelte CSV-Tabellen mit Kopfzeile (Forschungsdatensätze) werden erkannt. Nur als bösartig gelabelte Zeilen werden übernommen, Goodware/benign/unlabelled werden übersprungen; Familie oder Kategorie wird Fundname. Breite Feature-Tabellen werden nur bis zur letzten benötigten Spalte gelesen (1,3 GB in ~1 s).
 - Report: neues Feld `signatures` (Konsole: Zeile `Data`) mit der Zahl geladener Hashes, YARA-Regeln und IOC-Adressen.
 - Linux: neues Modul `linux-ebpf` (braucht root). Inventar aller geladenen eBPF-Programme über `bpf(2)` mit Typ, Lader-UID und haltenden Prozessen; Helper-Analyse der übersetzten Instruktionen über `/proc/kallsyms` (LNX-BPF-001 `bpf_probe_write_user`, -002 `bpf_override_return`, -003 `bpf_send_signal`); Tracing- und Paketpfad-Programme (LNX-BPF-005); Cross-View gegen `/proc/*/fdinfo` und BPF-Links für versteckte Programme (LNX-BPF-004).
 - Linux: `linux-rootkit` nutzt `/proc/kallsyms` als dritte Sicht auf Kernel-Module (LNX-RK-011), erkennt Symbolnamen öffentlicher Rootkits (LNX-RK-012) und ftrace-Hooks auf Funktionen wie `getdents64`, `kill` oder `tcp4_seq_show` (LNX-RK-013).
 - CI-Simulation für eBPF und ftrace (`tests/simulation/ebpf-scenario.sh`).
 - Integrationstest mit Userland-Rootkit-Simulation (`tests/simulation/`, Technik von libprocesshider) in einem Wegwerf-Container; läuft in der CI als Job `simulate-linux`.
+
+### Behoben
+- Hash-Listen: CSV-Dateien mit Kopfzeile und Label-Spalte wurden zeilenweise als „bösartig“ übernommen, auch Goodware-Zeilen (kritischer Fehlalarm „Known malicious file: Goodware …“). Threat-Namen aus Klartextzeilen werden auf 120 Zeichen gekürzt.
 
 ### Geändert
 - PROC-003: Prozesse mit gültiger Signatur in ProgramData werden nicht mehr gemeldet; aus Temp-Verzeichnissen gestartete signierte Prozesse sind medium statt high.

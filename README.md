@@ -362,6 +362,8 @@ GrabSEC erkennt beim Start, ob es als root bzw. als erhöhter Administrator läu
   grabsec scan --hashes bazaar-recent.csv --hashes threatfox-recent.csv --ioc-ips threatfox-recent.csv
   ```
 
+- **Gelabelte Tabellen** (Forschungsdatensätze, z. B. `sha256,category,binary_label,…`) werden an der Kopfzeile erkannt: Hash-Spalte (`sha256`, `md5`, `hash`, …), Label-Spalte (`binary_label`, `label`, `classification`, `type`, …) und Namensspalte (`malware_family`, `family`, `category`, …). Zeilen mit Label `goodware`, `benign`, `clean`, `0` usw. und Zeilen ohne Label werden **nicht** übernommen; nur so taugt ein gemischter Datensatz als Hash-Liste. Weitere Spalten (Feature-Vektoren) werden ignoriert. Datensätze ohne Hashes (rein statistische Features) bringen nichts und liefern die Warnung „no hashes found“.
+
   Die Zeile `Data` im Report (JSON: `signatures`) zeigt, wie viele Hashes, Regeln und IOC-Adressen geladen wurden. Bei ThreatFox-IPs auf die Confidence achten: geteilte Hosting- und CDN-Adressen können zu Fehlalarmen führen. Die Nutzungsbedingungen von abuse.ch gelten für die Daten.
 - **YARA:** GrabSEC enthält eine eigene Pure-Rust-Engine für eine dokumentierte Teilmenge: Text-, Hex- und Regex-Strings, die Modifier `nocase`/`wide`/`ascii`/`fullword`, Wildcards, Jumps und Alternativen in Hex-Strings, Bedingungen mit `and`/`or`/`not`, `N of`, `#`, `@`, `at`, `in`, `filesize`, `uint8/16/32(be)` und Verweise auf andere Regeln. **YARA-Module** (`import "pe"` …) werden nicht unterstützt. Solche Dateien überspringt GrabSEC mit einer Warnung; `grabsec rules <dir>` zeigt, welche Dateien betroffen sind.
 - **IOC-IPs:** eine IP pro Zeile, optional `;Beschreibung`.
