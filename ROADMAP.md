@@ -1,6 +1,6 @@
 # Roadmap
 
-Stand: v0.3.0. Die Reihenfolge der Phasen spiegelt das Verhältnis von Nutzen zu Aufwand wider.
+Stand: v0.4.0. Die Reihenfolge der Phasen spiegelt das Verhältnis von Nutzen zu Aufwand wider.
 
 ## v0.1 – MVP (erledigt)
 
@@ -13,7 +13,7 @@ Stand: v0.3.0. Die Reihenfolge der Phasen spiegelt das Verhältnis von Nutzen zu
 ## v0.2 – Robustheit und Verifikation
 
 - [x] **Laufzeittests auf echten Windows- und FreeBSD-Systemen** in der CI (Windows-Runner, FreeBSD-VM) statt nur Typprüfung (v0.1.1)
-- [ ] Testkorpus mit Rootkit-Simulationen in Wegwerf-VMs als Integrationstests: Userland (libprocesshider-Technik) erledigt und in der CI; Kernel-Rootkits (Diamorphine, Reptile) offen
+- [ ] Testkorpus mit Rootkit-Simulationen in Wegwerf-VMs als Integrationstests: Userland (libprocesshider-Technik), eBPF/ftrace und ein harmloser Bot-Ersatz (gelöschtes Binary, Scannen) laufen in der CI (v0.4.0); Kernel-Rootkits (Diamorphine, Reptile) offen
 - [x] Unterdrückungsliste (`--suppress FILE`: rule + location/module, Begründung, Ablaufdatum) für bekannte Fehlalarme
 - [x] Konfigurationsdatei (`grabsec.toml`) für Pfade, Schwellen und Allowlists
 - [x] parallele Ausführung unabhängiger Module (`std::thread::scope`) und parallele Dateiscans
@@ -33,6 +33,9 @@ Stand: v0.3.0. Die Reihenfolge der Phasen spiegelt das Verhältnis von Nutzen zu
 
 ## v0.4 – Signaturen und Intelligence
 
+- [x] Threat-Feeds: abuse.ch-Exporte (MalwareBazaar, ThreatFox) und gelabelte Forschungsdatensätze als Hash-/IOC-Listen, Goodware-Zeilen werden übersprungen (v0.4.0)
+- [x] Fremde YARA-Sammlungen (YARA-Forge) regelweise laden, Aho-Corasick-Vorfilter, Schwere aus dem Regel-Score (v0.4.0)
+- [x] Laufzeit: Hash-/YARA-Prüfung gelöschter und memfd-Binaries laufender Prozesse, Erkennung von Scan-Verhalten (NET-006) (v0.4.0)
 - [ ] optionales **`yara-x`-Backend** (Feature-Flag) für vollen YARA-Sprachumfang inkl. `pe`/`elf`-Module
 - [ ] Aktualisierung von Signaturquellen (`grabsec update`) mit Signaturprüfung der Feeds (minisign), weiterhin optional und abschaltbar (offline-first)
 - [ ] Sigma-ähnliche Regeln für Persistenz- und Prozessmuster statt fest einkompilierter Regex-Liste

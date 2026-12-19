@@ -2,7 +2,7 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
-## [Unreleased]
+## [0.4.0] – 2026-12-19
 
 ### Neu
 - Windows: Signaturprüfung mit `WinVerifyTrust`, erst eingebettete Authenticode-Signatur, dann Systemkataloge. Strikt offline (keine Sperrlisten- oder URL-Abfragen). Neue Regeln SIG-001 (Signatur passt nicht zum Inhalt), SIG-002 (Zertifikat nicht vertrauenswürdig, high bei widerrufen) und PERS-005 (unsigniertes Autostart-Ziel). Prozessfunde enthalten die Signatur als Evidenz.
@@ -74,6 +74,7 @@ Erste Version mit fertigen Binaries. Zum ersten Mal echt auf Windows und FreeBSD
 
 Erste Version (MVP): Workspace mit Kern, Signaturen, Plattformschicht, Prüfmodulen und CLI; statische und dynamische Analyse für Linux, Windows und BSD.
 
+[0.4.0]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/GrabDEV-NET/GrabSEC/compare/v0.1.1...v0.1.2

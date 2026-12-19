@@ -6,7 +6,7 @@
 
 **GrabSEC** ist ein plattformübergreifender, **rein lesender** Host-Sicherheitsscanner für Linux, Windows und BSD. Er kombiniert **statische Analyse** (Hashes, YARA-Regeln, Konfigurations- und Integritätsprüfung) mit **dynamischer Laufzeitanalyse** (Prozesse, Speicher, Sockets, Cross-View-Vergleiche zur Rootkit-Erkennung) und liefert pro Fund Schweregrad, Analysetyp und eine Begründung, als Konsolenausgabe oder als JSON.
 
-> **Status: funktionaler Prototyp (MVP, v0.3.0).** Die Kernfunktionen laufen und sind getestet. Was noch fehlt, steht unter [Grenzen](#ehrlich-über-grenzen) und in der [ROADMAP](ROADMAP.md).
+> **Status: funktionaler Prototyp (MVP, v0.4.0).** Die Kernfunktionen laufen und sind getestet. Was noch fehlt, steht unter [Grenzen](#ehrlich-über-grenzen) und in der [ROADMAP](ROADMAP.md).
 >
 > GrabSEC **ergänzt** professionelle Antiviren-, EDR- und Forensik-Lösungen. Es **ersetzt sie nicht**.
 
@@ -235,7 +235,7 @@ Wichtige Optionen von `grabsec scan`:
 ### Beispielausgabe (gekürzt, illustrativer Fund)
 
 ```
-GrabSEC 0.3.0 — host web01 (linux x86_64, Debian GNU/Linux 13 (trixie), Linux 6.12.0)
+GrabSEC 0.4.0 — host web01 (linux x86_64, Debian GNU/Linux 13 (trixie), Linux 6.12.0)
 Started 2026-12-14T17:05:12Z · 2741 ms · running as root (elevated)
 
 Modules
@@ -256,7 +256,7 @@ CRITICAL [dynamic] rootkit     LNX-RK-006  Listening port 31337 hidden from /pro
 
 ```json
 {
-  "tool": "grabsec", "version": "0.3.0", "schema_version": 1,
+  "tool": "grabsec", "version": "0.4.0", "schema_version": 1,
   "started_at": "2026-12-14T17:05:12Z", "duration_ms": 2741,
   "host": { "hostname": "web01", "os_family": "linux", "os": "linux", "arch": "x86_64", "kernel": "…" },
   "privileges": { "level": "elevated", "user": "root", "detail": null },

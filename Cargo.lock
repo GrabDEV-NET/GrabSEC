@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "grabsec"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "grabsec-checks"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "grabsec-core",
  "grabsec-platform",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "grabsec-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "humantime",
  "serde",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "grabsec-platform"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "grabsec-core",
  "libc",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "grabsec-signatures"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aho-corasick",
  "md-5",
