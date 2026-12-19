@@ -62,6 +62,8 @@ jobs:
         run: tests/simulation/run-in-docker.sh bin/grabsec
       - name: eBPF and ftrace simulation (the runner VM is disposable)
         run: sudo GRABSEC_SIM_DISPOSABLE=yes tests/simulation/ebpf-scenario.sh bin/grabsec tests/simulation
+      - name: runtime simulation (deleted bot binary, scanning)
+        run: sudo GRABSEC_SIM_DISPOSABLE=yes tests/simulation/runtime-scenario.sh bin/grabsec tests/simulation
 
   test-windows:
     runs-on: windows-latest

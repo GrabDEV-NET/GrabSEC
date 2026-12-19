@@ -61,6 +61,19 @@ pub fn is_under(p: &Path, dirs: &[PathBuf], case_insensitive: bool) -> bool {
     })
 }
 
+/// Identity of an executable image: the file behind it (device and inode
+/// on Unix, so forks of one deleted binary are scanned once), else the path.
+fn image_key(path: &Path) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(m) = std::fs::metadata(path) {
+            return format!("{}:{}", m.dev(), m.ino());
+        }
+    }
+    path.display().to_string()
+}
+
 /// Damerau-Levenshtein distance (optimal string alignment): insertions,
 /// deletions, substitutions and adjacent transpositions cost 1.
 pub fn edit_distance(a: &str, b: &str) -> usize {
@@ -175,7 +188,7 @@ impl CheckModule for Processes {
         let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         let program_data = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
         let self_pid = std::process::id();
-        let mut scanned_exes: HashSet<PathBuf> = HashSet::new();
+        let mut scanned_exes: HashSet<String> = HashSet::new();
         // signature per executable path, verified once (Windows only)
         let mut signatures: HashMap<PathBuf, Option<FileSignature>> = HashMap::new();
 
@@ -301,31 +314,37 @@ impl CheckModule for Processes {
                 }
             }
 
-            // static signature checks on the executable (once per path)
-            if let Some(exe) = &p.exe
-                && !p.exe_deleted
-                && scanned_exes.insert(exe.clone())
+            // static signature checks on the executable image (once per file);
+            // deleted and memfd images are read through the process itself
+            if let Some(image) = ctx.platform.process_image(p)
+                && scanned_exes.insert(image_key(&image))
             {
-                let ctxs = format!("executable of running process {loc}");
-                if let Some(f) = hash_finding(&self.res, exe, Some(&ctxs)) {
-                    out.push(f);
+                let gone = p.exe_deleted || exe_str.starts_with("/memfd:");
+                let shown = match (&p.exe, gone) {
+                    (Some(e), true) => format!("{} (deleted, read via {})", e.display(), image.display()),
+                    _ => image.display().to_string(),
+                };
+                let ctxs = if gone {
+                    format!("image of running process {loc}; the file is no longer on disk")
+                } else {
+                    format!("executable of running process {loc}")
+                };
+                if let Some(f) = hash_finding(&self.res, &image, Some(&ctxs)) {
+                    out.push(f.location(shown.clone()).evidence("pid", p.pid));
                 }
-                if let Some(f) = sig.as_ref().and_then(|s| signature_finding(s, exe, &ctxs)) {
+                if !gone
+                    && let Some(exe) = &p.exe
+                    && let Some(f) = sig.as_ref().and_then(|s| signature_finding(s, exe, &ctxs))
+                {
                     out.push(f);
                 }
                 if !self.res.rules.is_empty()
-                    && let Ok(meta) = std::fs::metadata(exe)
+                    && let Ok(meta) = std::fs::metadata(&image)
                     && meta.len() <= ctx.config.max_file_size
-                    && let Ok(data) = read_limited(exe, ctx.config.max_file_size)
+                    && let Ok(data) = read_limited(&image, ctx.config.max_file_size)
                 {
                     let m = self.res.rules.scan(&data);
-                    out.findings.extend(yara_findings(
-                        m,
-                        &exe.display().to_string(),
-                        AnalysisKind::Static,
-                        "MAL-YARA-002",
-                        Some(&ctxs),
-                    ));
+                    out.findings.extend(yara_findings(m, &shown, AnalysisKind::Static, "MAL-YARA-002", Some(&ctxs)));
                 }
             }
         }

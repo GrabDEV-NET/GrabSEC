@@ -308,4 +308,12 @@ pub trait Platform: Send + Sync {
     fn file_signature(&self, _path: &Path) -> Option<FileSignature> {
         None
     }
+
+    /// A path from which the executable image of a running process can be
+    /// read for hashing and signature scans. Normally its executable; where
+    /// the platform can still read a deleted or memory-only (memfd) image
+    /// through the process (Linux `/proc/<pid>/exe`), that path instead.
+    fn process_image(&self, p: &ProcessInfo) -> Option<PathBuf> {
+        if p.exe_deleted { None } else { p.exe.clone() }
+    }
 }

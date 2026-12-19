@@ -26,8 +26,8 @@ Rust kompiliert zu einem einzigen, statisch gelinkten Binary ohne Laufzeitumgebu
 | Authenticode- und Katalogsignaturen (WinVerifyTrust, offline) von laufenden Binaries und Autostart-Zielen | `processes`, `persistence` | statisch | – | ✅ | – |
 | Integrität gegen eigene Baseline (Inhalt, Rechte, Besitzer, SUID) | `integrity-baseline` | statisch | ✅ | ✅ | ✅ |
 | Integrität gegen Paket-Prüfsummen (dpkg) | `linux-pkg-integrity` | statisch | ✅ | – | – |
-| Prozesse: gelöschte/fileless Binaries, Ausführung aus Temp, Masquerading, verdächtige Kommandozeilen, Signaturprüfung laufender Binaries | `processes` | dynamisch | ✅ | ✅ | ✅¹ |
-| Netzwerk: Listener, verdächtige Ports, IOC-IPs, Raw/Packet-Sockets (BPFDoor-Muster) | `network` | dynamisch | ✅ | ✅ | ✅¹ |
+| Prozesse: gelöschte/fileless Binaries, Ausführung aus Temp, Masquerading, verdächtige Kommandozeilen, Hash-/YARA-Prüfung laufender Binaries (Linux: auch gelöschte und memfd-Binaries) | `processes` | dynamisch | ✅ | ✅ | ✅¹ |
+| Netzwerk: Listener, verdächtige Ports, IOC-IPs (auch unbeantwortete Verbindungsversuche), Raw/Packet-Sockets (BPFDoor-Muster), Scannen wie Würmer/Botnets | `network` | dynamisch | ✅ | ✅ | ✅¹ |
 | Rootkits: versteckte PIDs (Listing vs. Direktzugriff), `ps` vs. `/proc`, versteckte Kernel-Module (sysfs, kallsyms), Rootkit-Symbole, ftrace-Hooks auf kritische Funktionen, versteckte Ports (netlink vs. `/proc/net`), Artefakte, versteckte Dateien, Kernel-Taint | `linux-rootkit` | dynamisch | ✅ | – | – |
 | eBPF: Inventar geladener Programme, riskante Helper (`bpf_probe_write_user`, `bpf_override_return`, `bpf_send_signal`), Tracing- und Paketpfad-Programme, vor `bpf(2)` versteckte Programme | `linux-ebpf` | dynamisch | ✅ | – | – |
 | Rootkits: versteckte Prozesse (Toolhelp-Snapshot vs. PID-Brute-Force / DKOM) | `windows-rootkit` | dynamisch | – | ✅ | – |
@@ -168,6 +168,8 @@ Rootkit-Simulation (Userland, Technik von libprocesshider): `tests/simulation/` 
 cargo build --release --target x86_64-unknown-linux-musl
 tests/simulation/run-in-docker.sh target/x86_64-unknown-linux-musl/release/grabsec
 ```
+
+Laufzeit-Simulation: `tests/simulation/runtime-scenario.sh` startet einen harmlosen Bot-Ersatz (`sim_bot.c`), dessen Binary danach gelöscht wird und der Verbindungsversuche an 192.0.2.0/24 (TEST-NET-1, nie geroutet) auf Port 23 offen hält. GrabSEC muss MAL-HASH-001 über `/proc/<pid>/exe`, PROC-001, NET-006 und NET-004 (Versuch zu einer IOC-Adresse) melden. Gleiche Voraussetzungen wie die Kernel-Simulation.
 
 Kernel-Simulation (eBPF und ftrace): `tests/simulation/ebpf-scenario.sh` lädt ein nie angehängtes eBPF-Programm, das `bpf_probe_write_user` aufruft, und setzt einen kprobe auf `getdents64`. GrabSEC muss LNX-BPF-001 mit dem ladenden Prozess und LNX-RK-013 melden. Beides wird am Ende wieder entfernt. Das Skript braucht root auf einer Wegwerf-VM (in der CI der Runner) und startet nur mit `GRABSEC_SIM_DISPOSABLE=yes`.
 

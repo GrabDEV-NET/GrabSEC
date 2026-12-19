@@ -11,6 +11,9 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 - Report: neues Feld `signatures` (Konsole: Zeile `Data`) mit der Zahl geladener Hashes, YARA-Regeln und IOC-Adressen.
 - Linux: neues Modul `linux-ebpf` (braucht root). Inventar aller geladenen eBPF-Programme über `bpf(2)` mit Typ, Lader-UID und haltenden Prozessen; Helper-Analyse der übersetzten Instruktionen über `/proc/kallsyms` (LNX-BPF-001 `bpf_probe_write_user`, -002 `bpf_override_return`, -003 `bpf_send_signal`); Tracing- und Paketpfad-Programme (LNX-BPF-005); Cross-View gegen `/proc/*/fdinfo` und BPF-Links für versteckte Programme (LNX-BPF-004).
 - Linux: `linux-rootkit` nutzt `/proc/kallsyms` als dritte Sicht auf Kernel-Module (LNX-RK-011), erkennt Symbolnamen öffentlicher Rootkits (LNX-RK-012) und ftrace-Hooks auf Funktionen wie `getdents64`, `kill` oder `tcp4_seq_show` (LNX-RK-013).
+- Prozesse: Programmdateien laufender Prozesse, die gelöscht wurden oder nur im Speicher liegen (memfd), werden unter Linux über `/proc/<pid>/exe` gehasht und mit YARA geprüft. Typisch für Mirai und andere Bots, die sich nach dem Start löschen. Forks eines Binaries werden nur einmal gelesen.
+- Netzwerk: neue Regel NET-006 für Prozesse, die gleichzeitig viele Hosts zu erreichen versuchen (Scannen wie Würmer und IoT-Botnets). NET-004 meldet auch unbeantwortete Verbindungsversuche zu IOC-Adressen; auf abgeschotteten Hosts kommt C2-Verkehr nie über SYN-SENT hinaus.
+- CI-Simulation für Laufzeit-Erkennung (`tests/simulation/runtime-scenario.sh`).
 - CI-Simulation für eBPF und ftrace (`tests/simulation/ebpf-scenario.sh`).
 - Integrationstest mit Userland-Rootkit-Simulation (`tests/simulation/`, Technik von libprocesshider) in einem Wegwerf-Container; läuft in der CI als Job `simulate-linux`.
 

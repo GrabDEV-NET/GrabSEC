@@ -7,7 +7,7 @@ Stabile `rule_id`s für Unterdrückungslisten, SIEM-Regeln und Dokumentation. Di
 | GS-SCAN-001 | engine | dyn | info | Scan ohne erhöhte Rechte, Ergebnisse unvollständig |
 | MAL-HASH-001 | hash-scan, processes, persistence | stat | critical | Hash in Bedrohungsliste |
 | MAL-YARA-001 | yara-scan | stat | Regel-meta | YARA-Treffer in Datei |
-| MAL-YARA-002 | processes | stat | Regel-meta | YARA-Treffer im Binary eines laufenden Prozesses |
+| MAL-YARA-002 | processes | stat | Regel-meta | YARA-Treffer im Binary eines laufenden Prozesses (unter Linux auch gelöschte und memfd-Binaries, gelesen über `/proc/<pid>/exe`) |
 | MAL-YARA-003 | persistence | stat | Regel-meta | YARA-Treffer im Ziel eines Autostart-Eintrags |
 | PROC-001 | processes | dyn | medium/high | Binary eines laufenden Prozesses gelöscht |
 | PROC-002 | processes | dyn | high | Prozess läuft aus memfd (fileless) |
@@ -19,7 +19,8 @@ Stabile `rule_id`s für Unterdrückungslisten, SIEM-Regeln und Dokumentation. Di
 | NET-001 | network | dyn | medium | Listener auf verdächtigem Port |
 | NET-002 | network | dyn | medium | ausgehende Verbindung zu verdächtigem Port |
 | NET-003 | network | dyn | high | Listener eines Binaries aus Temp-Verzeichnis |
-| NET-004 | network | dyn | high | Verbindung zu IOC-Adresse |
+| NET-004 | network | dyn | high | Verbindung oder unbeantworteter Verbindungsversuch (SYN-SENT) zu IOC-Adresse |
+| NET-006 | network | dyn | medium/high | ein Prozess versucht gleichzeitig ≥ 10 Hosts zu erreichen (Scannen wie Würmer/Botnets); high bei ≥ 30 Hosts oder überwiegend Verbreitungs-Ports (22, 23, 2323, 445, …) |
 | NET-005 | network | dyn | low/medium | Raw-/Packet-Socket eines unbekannten Prozesses |
 | PERS-000 | persistence | stat | info | Autostart-Eintrag (Inventar) |
 | PERS-001 | persistence | stat | Muster | verdächtiger Autostart-Befehl |

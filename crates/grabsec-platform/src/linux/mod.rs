@@ -122,4 +122,14 @@ impl Platform for LinuxPlatform {
         v.push(PathBuf::from("/run/user"));
         v
     }
+
+    fn process_image(&self, p: &ProcessInfo) -> Option<PathBuf> {
+        // the kernel keeps the image of a deleted or memfd executable
+        // readable through the process' exe link
+        if p.exe_deleted || p.exe.as_ref().is_some_and(|e| e.starts_with("/memfd:")) {
+            Some(PathBuf::from(format!("/proc/{}/exe", p.pid)))
+        } else {
+            p.exe.clone()
+        }
+    }
 }
