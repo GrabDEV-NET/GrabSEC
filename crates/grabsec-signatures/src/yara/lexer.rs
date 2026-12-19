@@ -61,8 +61,9 @@ pub(crate) struct Lexer<'a> {
 }
 
 impl<'a> Lexer<'a> {
-    pub fn new(src: &'a str) -> Self {
-        Lexer { src: src.as_bytes(), pos: 0, line: 1 }
+    /// Lexer for a source (or a part of a file) that starts at `line`.
+    pub fn starting_at(src: &'a str, line: usize) -> Self {
+        Lexer { src: src.as_bytes(), pos: 0, line }
     }
 
     pub fn line(&self) -> usize {

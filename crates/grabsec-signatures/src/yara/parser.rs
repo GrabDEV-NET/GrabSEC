@@ -15,7 +15,7 @@
 //! set      := 'them' | '(' ($id | $prefix*) (',' ...)* ')'
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use super::YaraError;
 use super::lexer::{CmpOp, LexError, Lexer, Tok};
@@ -115,7 +115,7 @@ pub(crate) struct Parser<'a> {
     lx: Lexer<'a>,
     peeked: Option<(Tok, usize)>,
     origin: String,
-    rules_seen: Vec<String>,
+    rules_seen: HashSet<String>,
     // State of the rule currently being parsed.
     cur_rule: String,
     cur_ids: Vec<String>,
@@ -123,11 +123,17 @@ pub(crate) struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     pub fn new(src: &'a str, origin: &str) -> Self {
+        Self::with_context(src, origin, 1, HashSet::new())
+    }
+
+    /// Parser for one part of a file starting at `line`, where the rules
+    /// `known` were already defined earlier (for references and duplicates).
+    pub fn with_context(src: &'a str, origin: &str, line: usize, known: HashSet<String>) -> Self {
         Parser {
-            lx: Lexer::new(src),
+            lx: Lexer::starting_at(src, line),
             peeked: None,
             origin: origin.to_string(),
-            rules_seen: Vec::new(),
+            rules_seen: known,
             cur_rule: String::new(),
             cur_ids: Vec::new(),
         }
@@ -174,7 +180,18 @@ impl<'a> Parser<'a> {
         Ok(matches!(self.peek()?, Tok::Ident(ref s) if s == word))
     }
 
+    /// [`Parser::parse_file`] that also hands back the set of known rule
+    /// names (the given ones plus those parsed here).
+    pub fn parse_file_keep_names(mut self) -> (PResult<Vec<RawRule>>, HashSet<String>) {
+        let r = self.parse_all();
+        (r, self.rules_seen)
+    }
+
     pub fn parse_file(mut self) -> PResult<Vec<RawRule>> {
+        self.parse_all()
+    }
+
+    fn parse_all(&mut self) -> PResult<Vec<RawRule>> {
         let mut rules = Vec::new();
         loop {
             let (tok, line) = self.next()?;
@@ -194,7 +211,7 @@ impl<'a> Parser<'a> {
                 Tok::Eof if !private && !global => return Ok(rules),
                 Tok::Ident(ref s) if s == "rule" => {
                     let r = self.parse_rule(private, global)?;
-                    self.rules_seen.push(r.name.clone());
+                    self.rules_seen.insert(r.name.clone());
                     rules.push(r);
                 }
                 Tok::Ident(ref s) if s == "import" => {
@@ -491,7 +508,7 @@ impl<'a> Parser<'a> {
                     self.expect(Tok::RParen, "')'")?;
                     return Ok(Expr::Read(kind, Box::new(at)));
                 }
-                if self.rules_seen.iter().any(|r| r == w) {
+                if self.rules_seen.contains(w) {
                     return Ok(Expr::RuleRef(w.to_string()));
                 }
                 self.perr(line, format!("unknown identifier '{w}'"))

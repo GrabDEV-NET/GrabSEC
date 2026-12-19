@@ -238,12 +238,33 @@ fn run(cli: Cli) -> Result<u8> {
         Command::Rules { paths } => {
             let mut bad = false;
             for p in paths {
-                let (rs, warnings) = RuleSet::load_path(&p);
+                let (rs, warnings, skipped) = RuleSet::load_path_detailed(&p);
                 for w in &warnings {
                     eprintln!("warning: {w}");
                 }
-                bad |= !warnings.is_empty();
-                println!("{}: {} rule(s)", p.display(), rs.len());
+                for s in rs.compile_all() {
+                    eprintln!("warning: {}: {s}: regex exceeds the size limit and never matches", p.display());
+                    bad = true;
+                }
+                bad |= !warnings.is_empty() || rs.is_empty();
+                println!("{}: {} rule(s) loaded, {} skipped", p.display(), rs.len(), skipped.len());
+                if !skipped.is_empty() {
+                    // why rules were skipped, most common first
+                    let mut reasons: std::collections::BTreeMap<&str, usize> = Default::default();
+                    for s in &skipped {
+                        *reasons.entry(s.reason.as_str()).or_default() += 1;
+                    }
+                    let mut reasons: Vec<_> = reasons.into_iter().collect();
+                    reasons.sort_by_key(|a| std::cmp::Reverse(a.1));
+                    println!("skipped (not supported by the built-in engine):");
+                    for (r, n) in reasons {
+                        println!("  {n:6}  {r}");
+                    }
+                    for s in &skipped {
+                        eprintln!("skipped {}: {}", s.rule, s.error);
+                    }
+                }
+                println!("loaded:");
                 for r in rs.rule_names() {
                     println!("  {r}");
                 }

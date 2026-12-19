@@ -259,8 +259,10 @@ dependencies = [
 name = "grabsec-signatures"
 version = "0.3.0"
 dependencies = [
+ "aho-corasick",
  "md-5",
  "regex",
+ "regex-syntax",
  "serde",
  "sha1",
  "sha2",

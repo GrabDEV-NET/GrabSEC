@@ -331,14 +331,24 @@ fn load_path_directory_with_bad_file() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a_good.yar"), r#"rule good { strings: $a = "bad" condition: $a }"#).unwrap();
     std::fs::write(dir.path().join("b_also.yara"), "rule also { condition: filesize > 0 }").unwrap();
-    std::fs::write(dir.path().join("c_broken.yar"), "import \"pe\"\nrule x { condition: true }").unwrap();
+    // one unsupported rule, one rule depending on it, one usable rule
+    std::fs::write(
+        dir.path().join("c_mixed.yar"),
+        "import \"pe\"\n/* rule commented { condition: true } \"*/\nrule x { condition: pe.is_pe }\n\
+         rule y { strings: $p = \"C:/*\" condition: $p or x }\nrule z { condition: filesize > 1 }\n",
+    )
+    .unwrap();
     std::fs::write(dir.path().join("readme.txt"), "not a rule").unwrap();
 
     let (set, warnings) = RuleSet::load_path(dir.path());
-    assert_eq!(set.rule_names(), vec!["good", "also"]);
+    assert_eq!(set.rule_names(), vec!["good", "also", "z"]);
     assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].contains("c_broken.yar"), "{warnings:?}");
-    assert!(warnings[0].contains("import"), "{warnings:?}");
+    assert!(warnings[0].contains("c_mixed.yar: 2 rule(s) skipped"), "{warnings:?}");
+    assert!(warnings[0].contains("modules"), "{warnings:?}");
+    let (_, _, skipped) = RuleSet::load_path_detailed(&dir.path().join("c_mixed.yar"));
+    let names: Vec<&str> = skipped.iter().map(|s| s.rule.as_str()).collect();
+    assert_eq!(names, ["x", "y"]);
+    assert!(skipped[0].error.contains("c_mixed.yar:3:"), "{:?}", skipped[0]);
 
     let (single, w) = RuleSet::load_path(&dir.path().join("a_good.yar"));
     assert!(w.is_empty());
@@ -362,4 +372,32 @@ fn merge_and_multiple_rules_per_file() {
 fn integer_in_boolean_context() {
     assert!(hits(r#"rule r { strings: $a = "q" condition: #a }"#, b"q"));
     assert!(!hits(r#"rule r { strings: $a = "q" condition: #a }"#, b"z"));
+}
+
+#[test]
+#[ignore]
+fn prefilter_is_equivalent_on_external_rules() {
+    let Some(p) = std::env::var_os("GRABSEC_RULES_FILE") else { return };
+    let src = std::fs::read_to_string(p).unwrap();
+    let (set, _) = RuleSet::compile_str_lenient(&src, "x");
+    let mut inputs: Vec<Vec<u8>> = (0..40).map(|k| set.atom_soup(k, 40)).collect();
+    if let Some(dir) = std::env::var_os("GRABSEC_SAMPLE_DIR") {
+        let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).collect();
+        files.sort();
+        for f in files.iter().filter(|f| f.is_file()).take(60) {
+            if let Ok(d) = std::fs::read(f)
+                && d.len() < 8 << 20
+            {
+                inputs.push(d);
+            }
+        }
+    }
+    let mut total = 0;
+    for d in &inputs {
+        let fast: Vec<String> = set.scan(d).into_iter().map(|m| m.rule).collect();
+        let slow = set.scan_naive(d);
+        assert_eq!(fast, slow);
+        total += fast.len();
+    }
+    eprintln!("{} inputs, {total} rule matches, identical", inputs.len());
 }
