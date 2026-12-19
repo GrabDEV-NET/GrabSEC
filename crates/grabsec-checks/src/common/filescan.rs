@@ -165,6 +165,24 @@ pub fn is_grabsec_report(path: &Path) -> bool {
     compact.starts_with(r#"{"tool":"grabsec""#)
 }
 
+/// Severity of a YARA match: the rule's `severity` meta if it names one,
+/// else its `score` (0–100, used by signature-base and YARA-Forge) mapped
+/// like THOR does it: ≥ 100 critical, ≥ 80 high, ≥ 60 medium, ≥ 40 low,
+/// below info. Rules with neither are high.
+pub fn yara_severity(m: &RuleMatch) -> Severity {
+    if let Some(s) = m.meta_str("severity").and_then(|s| s.parse::<Severity>().ok()) {
+        return s;
+    }
+    match m.meta_str("score").and_then(|s| s.trim().parse::<i64>().ok()) {
+        Some(n) if n >= 100 => Severity::Critical,
+        Some(n) if n >= 80 => Severity::High,
+        Some(n) if n >= 60 => Severity::Medium,
+        Some(n) if n >= 40 => Severity::Low,
+        Some(_) => Severity::Info,
+        None => Severity::High,
+    }
+}
+
 /// Turn YARA matches into findings.
 pub fn yara_findings(
     matches: Vec<RuleMatch>,
@@ -176,7 +194,7 @@ pub fn yara_findings(
     matches
         .into_iter()
         .map(|m| {
-            let severity = m.meta_str("severity").and_then(|s| s.parse::<Severity>().ok()).unwrap_or(Severity::High);
+            let severity = yara_severity(&m);
             let desc = m.meta_str("description").unwrap_or("no description").to_string();
             let strings: Vec<String> =
                 m.strings.iter().take(5).map(|s| format!("{}@{:#x}: {}", s.id, s.offset, s.preview)).collect();
@@ -188,6 +206,9 @@ pub fn yara_findings(
                     m.rule
                 ))
                 .evidence("rule", &m.rule)
+                .evidence_opt("rule_author", m.meta_str("author"))
+                .evidence_opt("rule_reference", m.meta_str("reference"))
+                .evidence_opt("rule_score", m.meta_str("score"))
                 .evidence_opt("tags", (!m.tags.is_empty()).then(|| m.tags.join(",")))
                 .evidence_opt("strings", (!strings.is_empty()).then(|| strings.join(" | ")))
                 .evidence_opt("context", context)
@@ -227,5 +248,36 @@ mod tests {
         let mut seen = seen.into_inner().unwrap();
         seen.sort();
         assert_eq!(seen, ["other.json", "sample.bin"]);
+    }
+
+    fn rule_match(meta: &[(&str, &str)]) -> RuleMatch {
+        RuleMatch {
+            rule: "r".into(),
+            tags: vec![],
+            meta: meta.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            strings: vec![],
+        }
+    }
+
+    #[test]
+    fn yara_severity_from_meta_and_score() {
+        assert_eq!(yara_severity(&rule_match(&[("severity", "low"), ("score", "90")])), Severity::Low);
+        assert_eq!(yara_severity(&rule_match(&[("score", "100")])), Severity::Critical);
+        assert_eq!(yara_severity(&rule_match(&[("score", "85")])), Severity::High);
+        assert_eq!(yara_severity(&rule_match(&[("score", "75")])), Severity::Medium);
+        assert_eq!(yara_severity(&rule_match(&[("score", "50")])), Severity::Low);
+        assert_eq!(yara_severity(&rule_match(&[("score", "20")])), Severity::Info);
+        // unknown severity word: fall back to the score, then to high
+        assert_eq!(yara_severity(&rule_match(&[("severity", "7"), ("score", "65")])), Severity::Medium);
+        assert_eq!(yara_severity(&rule_match(&[])), Severity::High);
+        let f = yara_findings(
+            vec![rule_match(&[("author", "A"), ("reference", "https://x"), ("score", "75")])],
+            "/f",
+            AnalysisKind::Static,
+            "MAL-YARA-001",
+            None,
+        );
+        assert_eq!(f[0].evidence.get("rule_author").map(String::as_str), Some("A"));
+        assert_eq!(f[0].evidence.get("rule_reference").map(String::as_str), Some("https://x"));
     }
 }

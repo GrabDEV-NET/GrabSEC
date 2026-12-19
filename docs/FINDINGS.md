@@ -6,7 +6,7 @@ Stabile `rule_id`s für Unterdrückungslisten, SIEM-Regeln und Dokumentation. Di
 |---|---|---|---|---|
 | GS-SCAN-001 | engine | dyn | info | Scan ohne erhöhte Rechte, Ergebnisse unvollständig |
 | MAL-HASH-001 | hash-scan, processes, persistence | stat | critical | Hash in Bedrohungsliste |
-| MAL-YARA-001 | yara-scan | stat | Regel-meta | YARA-Treffer in Datei |
+| MAL-YARA-001 | yara-scan | stat | Regel-meta (`severity`, sonst `score`: ≥100 critical, ≥80 high, ≥60 medium, ≥40 low) | YARA-Treffer in Datei |
 | MAL-YARA-002 | processes | stat | Regel-meta | YARA-Treffer im Binary eines laufenden Prozesses (unter Linux auch gelöschte und memfd-Binaries, gelesen über `/proc/<pid>/exe`) |
 | MAL-YARA-003 | persistence | stat | Regel-meta | YARA-Treffer im Ziel eines Autostart-Eintrags |
 | PROC-001 | processes | dyn | medium/high | Binary eines laufenden Prozesses gelöscht |
