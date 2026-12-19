@@ -306,6 +306,17 @@ fn scan(a: ScanArgs) -> Result<u8> {
         deep: s.deep,
         jobs: s.jobs,
         deadline: s.time_budget.map(|b| std::time::Instant::now() + b),
+        // own inputs and outputs are data, not suspects
+        exclude_paths: s
+            .hashes
+            .iter()
+            .chain(&s.rules)
+            .chain(&s.ioc_ips)
+            .chain(&s.suppress)
+            .chain(s.baseline.iter())
+            .chain(a.output.iter())
+            .cloned()
+            .collect(),
         ..ScanConfig::default()
     };
     let ctx = ScanContext::new(platform.as_ref(), &config);

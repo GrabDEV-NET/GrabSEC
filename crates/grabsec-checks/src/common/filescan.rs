@@ -26,7 +26,12 @@ pub struct FileResult {
 /// Access problems, unreadable files, internal errors and an exhausted time
 /// budget end up as module limitations.
 pub fn scan_files(ctx: &ScanContext<'_>, out: &mut ModuleOutput, f: impl Fn(&Path, u64) -> FileResult + Sync) {
-    let opts = WalkOptions { max_depth: ctx.config.max_depth, ..WalkOptions::default() };
+    // roots and exclusions as absolute paths, so `./feeds` and a root of
+    // `.` compare; symlinks are not resolved (locations keep their spelling)
+    let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let excluded: Vec<PathBuf> = ctx.config.exclude_paths.iter().map(|p| abs(p)).collect();
+    let mut opts = WalkOptions { max_depth: ctx.config.max_depth, ..WalkOptions::default() };
+    opts.skip.extend(excluded.iter().cloned());
     let mut total = WalkStats::default();
     let mut too_big = 0u64;
     let mut stopped = false;
@@ -57,12 +62,13 @@ pub fn scan_files(ctx: &ScanContext<'_>, out: &mut ModuleOutput, f: impl Fn(&Pat
             .collect();
 
         for root in ctx.file_scan_paths() {
+            let root = abs(&root);
             let st = fswalk::walk_until(&root, &opts, &mut |e| {
                 if ctx.time_up() {
                     stopped = true;
                     return false;
                 }
-                if !e.meta.is_file() {
+                if !e.meta.is_file() || excluded.iter().any(|x| e.path == x.as_path()) || is_grabsec_report(e.path) {
                     return true;
                 }
                 let len = e.meta.len();
@@ -145,6 +151,20 @@ pub fn hash_finding(res: &Resources, path: &Path, context: Option<&str>) -> Opti
     )
 }
 
+/// A JSON report written by GrabSEC (an earlier scan): it quotes matched
+/// malware strings as evidence and would match the YARA rules.
+pub fn is_grabsec_report(path: &Path) -> bool {
+    use std::io::Read;
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+        return false;
+    }
+    let mut head = [0u8; 64];
+    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    let s = String::from_utf8_lossy(&head[..n]);
+    let compact: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.starts_with(r#"{"tool":"grabsec""#)
+}
+
 /// Turn YARA matches into findings.
 pub fn yara_findings(
     matches: Vec<RuleMatch>,
@@ -174,4 +194,38 @@ pub fn yara_findings(
                 .recommendation("Review the file/process; confirm with a second engine or a sandbox before acting.")
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grabsec_core::ScanConfig;
+
+    #[test]
+    fn own_data_and_reports_are_not_scanned() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::fs::create_dir(d.join("feeds")).unwrap();
+        std::fs::write(d.join("feeds/full.csv"), "x").unwrap();
+        std::fs::write(d.join("hashes.txt"), "x").unwrap();
+        std::fs::write(d.join("old-report.json"), "{\n  \"tool\": \"grabsec\",\n  \"version\": \"0.3.0\"\n}").unwrap();
+        std::fs::write(d.join("other.json"), r#"{"tool":"something"}"#).unwrap();
+        std::fs::write(d.join("sample.bin"), "x").unwrap();
+        let p = grabsec_platform::current();
+        let cfg = ScanConfig {
+            scan_paths: vec![d.to_path_buf()],
+            exclude_paths: vec![d.join("feeds"), d.join("hashes.txt")],
+            ..ScanConfig::default()
+        };
+        let ctx = ScanContext::new(p.as_ref(), &cfg);
+        let seen = Mutex::new(Vec::new());
+        let mut out = ModuleOutput::new();
+        scan_files(&ctx, &mut out, |path, _| {
+            seen.lock().unwrap().push(path.file_name().unwrap().to_string_lossy().into_owned());
+            FileResult::default()
+        });
+        let mut seen = seen.into_inner().unwrap();
+        seen.sort();
+        assert_eq!(seen, ["other.json", "sample.bin"]);
+    }
 }

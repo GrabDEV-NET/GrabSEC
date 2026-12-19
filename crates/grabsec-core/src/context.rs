@@ -30,6 +30,11 @@ pub struct ScanConfig {
     /// and memory scans stop early and report it.
     #[serde(skip)]
     pub deadline: Option<Instant>,
+    /// Files and directories that file scans never inspect: GrabSEC's own
+    /// signature data, report and baseline. Threat feeds and reports quote
+    /// malware strings and would match the YARA rules.
+    #[serde(default)]
+    pub exclude_paths: Vec<PathBuf>,
 }
 
 fn one() -> usize {
@@ -47,6 +52,7 @@ impl Default for ScanConfig {
             max_memory_per_process: 256 * 1024 * 1024,
             jobs: 1,
             deadline: None,
+            exclude_paths: Vec::new(),
         }
     }
 }
